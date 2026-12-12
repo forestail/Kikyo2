@@ -1,0 +1,31 @@
+# Rust build output
+target/
+*.rs.bk
+*.pdb
+
+# Frontend build output
+node_modules/
+dist/
+npm-debug.log*
+
+# Tauri generated schemas and release artifacts
+**/src-tauri/gen/schemas/
+/artifacts/
+
+# Local configuration and runtime logs
+.env
+.env.*
+!.env.example
+!.env.*.example
+/settings.json
+*.log
+
+# OS and editor metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
+
+# Personal Settings
+AGENTS.md

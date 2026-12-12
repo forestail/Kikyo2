@@ -1,0 +1,1220 @@
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, RwLock};
+use std::time::{Duration, Instant};
+use std::{mem, ptr, thread};
+
+use crate::profile::{Planes, Selection, Updates};
+use crate::typing::Typing;
+use crate::windows_exclusions::{Exclusions, Rule};
+use kikyo_core::legacy::{KeySpec, Modifiers, physical_key};
+use kikyo_core::{Context, Input, Key};
+use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::System::{Console::*, LibraryLoader::*};
+use windows_sys::Win32::UI::{Input::Ime::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
+
+const INJECTED_BY_KIKYO: usize = 0x4B49_4B32;
+const WM_STOP: u32 = WM_APP + 1;
+const WM_INPUT_READY: u32 = WM_APP + 2;
+const WM_SET_ENABLED: u32 = WM_APP + 3;
+const WM_RELOAD_LAYOUT: u32 = WM_APP + 4;
+const IMC_GETOPENSTATUS: usize = 5;
+const IMC_SETOPENSTATUS: usize = 6;
+const IMC_GETCONVERSIONMODE: usize = 1;
+const IME_CMODE_KATAKANA_OR_NATIVE: usize = 3;
+const IME_CMODE_ROMAN: usize = 0x10;
+const JAPANESE: u16 = 0x0411;
+const MODIFIERS: [(u16, Key); 6] = [
+    (VK_LCONTROL, physical_key(0x1d, false)),
+    (VK_RCONTROL, physical_key(0x1d, true)),
+    (VK_LMENU, physical_key(0x38, false)),
+    (VK_RMENU, physical_key(0x38, true)),
+    (VK_LWIN, physical_key(0x5b, true)),
+    (VK_RWIN, physical_key(0x5c, true)),
+];
+
+static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
+#[cfg(test)]
+static TEST_WINDOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+const TEST_INPUT: usize = 0x4B49_5445;
+thread_local! {
+    static STATE: RefCell<Option<Runtime>> = const { RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct Focus {
+    foreground: usize,
+    control: usize,
+    hkl: usize,
+}
+
+impl Focus {
+    fn current() -> Self {
+        unsafe {
+            let window = GetForegroundWindow();
+            if window.is_null() {
+                return Self::default();
+            }
+            let id = GetWindowThreadProcessId(window, ptr::null_mut());
+            let mut gui = GUITHREADINFO {
+                cbSize: mem::size_of::<GUITHREADINFO>() as u32,
+                ..mem::zeroed()
+            };
+            let focus = if GetGUIThreadInfo(id, &mut gui) != 0 && !gui.hwndFocus.is_null() {
+                gui.hwndFocus
+            } else {
+                window
+            };
+            Self {
+                foreground: window as usize,
+                control: focus as usize,
+                hkl: GetKeyboardLayout(id) as usize,
+            }
+        }
+    }
+
+    fn ime_window(self) -> HWND {
+        unsafe { ImmGetDefaultIMEWnd(self.control as HWND) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Mode {
+    #[default]
+    Off,
+    Romaji,
+    Kana,
+}
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+struct ForegroundSample {
+    focus: Focus,
+    mode: Mode,
+    allowed: bool,
+}
+
+type ForegroundState = Arc<RwLock<ForegroundSample>>;
+
+fn ime_message(window: HWND, command: usize, argument: isize) -> Option<usize> {
+    if window.is_null() {
+        return None;
+    }
+    let mut result = 0;
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_IME_CONTROL,
+            command,
+            argument,
+            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+            8,
+            &mut result,
+        )
+    };
+    (sent != 0).then_some(result)
+}
+
+fn probe_ime(focus: Focus) -> Mode {
+    if focus.hkl as u16 != JAPANESE {
+        return Mode::Off;
+    }
+    let window = focus.ime_window();
+    if !ime_message(window, IMC_GETOPENSTATUS, 0).is_some_and(|open| open != 0) {
+        return Mode::Off;
+    }
+    let native_kana = ime_message(window, IMC_GETCONVERSIONMODE, 0).is_some_and(|mode| {
+        mode & IME_CMODE_KATAKANA_OR_NATIVE != 0 && mode & IME_CMODE_ROMAN == 0
+    });
+    if native_kana {
+        Mode::Kana
+    } else {
+        Mode::Romaji
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ImePolicy {
+    Imm,
+    Always,
+}
+
+struct Settings {
+    selection: Selection,
+    ime: ImePolicy,
+    enabled: bool,
+    exclusions: Vec<Rule>,
+}
+
+impl Settings {
+    fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let (selection, fields) = Selection::settings(text)?;
+        let mut config = Self {
+            selection,
+            ime: ImePolicy::Imm,
+            enabled: true,
+            exclusions: Vec::new(),
+        };
+        for (key, value, at) in fields {
+            match (key, value) {
+                ("ime", "imm") => config.ime = ImePolicy::Imm,
+                ("ime", "always") => config.ime = ImePolicy::Always,
+                ("enabled", "true") => config.enabled = true,
+                ("enabled", "false") => config.enabled = false,
+                ("exclude-target", value) => config.exclusions.push(
+                    Rule::target(value)
+                        .map_err(|error| format!("{}:{}: {error}", at.line, at.column))?,
+                ),
+                (key, value) => {
+                    let rule = Rule::parse(key, value).ok_or_else(|| {
+                        format!("{}:{}: unknown setting or value", at.line, at.column)
+                    })?;
+                    config.exclusions.push(rule);
+                }
+            }
+        }
+        Ok(config)
+    }
+}
+
+enum Output {
+    Sequence(Vec<kikyo_core::legacy::KeyStroke>),
+    Tap { vk: u16, scan: u16, extended: bool },
+}
+
+struct Runtime {
+    start: Instant,
+    typing: Typing,
+    uses_kana: bool,
+    context: Context,
+    focus: Focus,
+    mode: Mode,
+    foreground: ForegroundState,
+    sample: ForegroundSample,
+    settings: Settings,
+    pressed: BTreeSet<Key>,
+    virtual_thumbs: BTreeSet<Key>,
+    captured_modifiers: BTreeSet<Key>,
+    deferred: BTreeMap<Key, u64>,
+    out: Vec<Output>,
+}
+
+impl Runtime {
+    fn new(settings: Settings, foreground: ForegroundState, planes: Planes) -> Self {
+        let context = Context {
+            generation: 0,
+            enabled: false,
+        };
+        Self {
+            start: Instant::now(),
+            uses_kana: planes.uses_kana,
+            virtual_thumbs: planes.virtual_thumbs.clone(),
+            captured_modifiers: BTreeSet::new(),
+            typing: Typing::new(planes, context),
+            context,
+            focus: Focus::default(),
+            mode: Mode::Off,
+            foreground,
+            sample: ForegroundSample::default(),
+            settings,
+            pressed: BTreeSet::new(),
+            deferred: BTreeMap::new(),
+            out: Vec::new(),
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.start.elapsed().as_micros() as u64
+    }
+
+    fn update_context(&mut self, shortcut: bool) {
+        let focus = Focus::current();
+        if let Ok(sample) = self.foreground.try_read() {
+            self.sample = *sample;
+        }
+        let sample = self.sample;
+        self.apply_context(focus, sample, shortcut);
+    }
+
+    fn apply_context(&mut self, focus: Focus, sample: ForegroundSample, shortcut: bool) {
+        let base_mode = if self.uses_kana {
+            Mode::Kana
+        } else {
+            Mode::Romaji
+        };
+        let mode = if self.settings.ime == ImePolicy::Always {
+            base_mode
+        } else if sample.focus == focus {
+            sample.mode
+        } else {
+            Mode::Off
+        };
+        let allowed =
+            self.settings.exclusions.is_empty() || (sample.focus == focus && sample.allowed);
+        let enabled = self.settings.enabled
+            && focus.control != 0
+            && mode == base_mode
+            && !shortcut
+            && allowed;
+        if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
+            self.out.clear();
+            self.typing.cancel_layers();
+            self.focus = focus;
+            self.mode = mode;
+            self.context = Context {
+                generation: self.context.generation.wrapping_add(1),
+                enabled,
+            };
+        }
+    }
+
+    fn set_enabled(&mut self, enabled: bool) {
+        self.settings.enabled = enabled;
+        self.update_context(self.shortcuts_held(None));
+        // Synchronize the engine even if the next resident message is a key.
+        self.step(Input::Clock);
+    }
+
+    fn step(&mut self, input: Input) -> bool {
+        let at = self.now();
+        let out = &mut self.out;
+        self.typing.step(at, self.context, input, |strokes| {
+            out.push(Output::Sequence(strokes.to_vec()));
+        })
+    }
+
+    fn replace(&mut self, planes: Planes) {
+        self.out.clear();
+        self.uses_kana = planes.uses_kana;
+        self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
+        self.context.generation = self.context.generation.wrapping_add(1);
+        self.typing.replace(planes);
+    }
+
+    fn keyboard(&mut self, event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
+        let vk = event.vkCode as u16;
+        let mut scan = event.scanCode as u16;
+        let mut extended = event.flags & LLKHF_EXTENDED != 0;
+        if scan == 0 {
+            let mapped = unsafe {
+                MapVirtualKeyExW(
+                    event.vkCode,
+                    MAPVK_VK_TO_VSC_EX,
+                    Focus::current().hkl as HKL,
+                )
+            };
+            scan = mapped as u16 & 0xff;
+            extended |= mapped & 0xff00 == 0xe000;
+            if scan == 0 {
+                return false;
+            }
+        }
+        let key = physical_key(scan, extended);
+        let modifier = MODIFIERS.iter().any(|&(_, physical)| physical == key);
+        let already_captured = modifier && self.captured_modifiers.contains(&key);
+        let candidate =
+            modifier && !up && !self.pressed.contains(&key) && self.virtual_thumbs.contains(&key);
+        let alt_consumed = |key: Key| key.0 & 0x7fff == 0x38;
+        let alt_routed = candidate && alt_consumed(key)
+            || self.captured_modifiers.iter().copied().any(alt_consumed);
+        let shortcut = (modifier && !already_captured && !candidate)
+            || (event.flags & LLKHF_ALTDOWN != 0 && !alt_routed)
+            || self.shortcuts_held(candidate.then_some(key));
+        self.update_context(shortcut);
+        let input = if up {
+            self.pressed.remove(&key);
+            Input::Up(key)
+        } else if self.pressed.insert(key) {
+            Input::Down(key)
+        } else {
+            Input::Repeat(key)
+        };
+        if let Some(generation) = self.deferred.get(&key).copied() {
+            if up {
+                self.deferred.remove(&key);
+            } else if generation == self.context.generation
+                && !self.typing.suppress_unassigned_repeat(input, self.context)
+            {
+                self.out.push(Output::Tap { vk, scan, extended });
+            }
+            return true;
+        }
+        let intercepted = self.step(input);
+        if already_captured && up {
+            self.captured_modifiers.remove(&key);
+            return true;
+        }
+        if intercepted {
+            if candidate {
+                self.captured_modifiers.insert(key);
+            }
+            return true;
+        }
+        if candidate {
+            // A matching key pressed while conversion is disabled still belongs
+            // to the application. Its later key-up must take the same route.
+            self.update_context(true);
+            return false;
+        }
+        // Flush pending letters before a physical editing key. If any output is
+        // waiting, replay this down in the same SendInput batch after that output.
+        let editing = matches!(
+            vk,
+            VK_RETURN
+                | VK_SPACE
+                | VK_BACK
+                | VK_DELETE
+                | VK_LEFT
+                | VK_RIGHT
+                | VK_UP
+                | VK_DOWN
+                | VK_TAB
+        );
+        if !up && editing {
+            self.step(Input::Boundary);
+        }
+        if matches!(input, Input::Down(_))
+            && (self.context.enabled && editing || !self.out.is_empty())
+            && !shortcut
+            && !matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
+        {
+            // Replaying a complete tap avoids leaving a synthesized key held
+            // if the target changes before the physical Up.
+            self.out.push(Output::Tap { vk, scan, extended });
+            self.deferred.insert(key, self.context.generation);
+            return true;
+        }
+        false
+    }
+
+    fn shortcuts_held(&self, candidate: Option<Key>) -> bool {
+        MODIFIERS.iter().any(|&(vk, key)| {
+            Some(key) != candidate
+                && !self.captured_modifiers.contains(&key)
+                && unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
+        })
+    }
+}
+
+unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wp as u32,
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+        )
+    {
+        // WH_KEYBOARD_LL supplies a KBDLLHOOKSTRUCT for these messages.
+        let event = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
+        if recognize_event(event) {
+            let up = matches!(wp as u32, WM_KEYUP | WM_SYSKEYUP);
+            let intercepted = STATE.with(|slot| {
+                slot.borrow_mut()
+                    .as_mut()
+                    .is_some_and(|state| state.keyboard(event, up))
+            });
+            if intercepted {
+                unsafe { PostThreadMessageW(MAIN_THREAD.load(Relaxed), WM_INPUT_READY, 0, 0) };
+                return 1;
+            }
+        }
+    }
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wp, lp) }
+}
+
+fn recognize_event(event: &KBDLLHOOKSTRUCT) -> bool {
+    #[cfg(test)]
+    {
+        let window = TEST_WINDOW.load(Relaxed);
+        if window != 0 {
+            return event.dwExtraInfo == TEST_INPUT && Focus::current().foreground == window;
+        }
+    }
+    event.dwExtraInfo != INJECTED_BY_KIKYO && event.flags & LLKHF_INJECTED == 0
+}
+
+fn key_input(vk: u16, scan: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: INJECTED_BY_KIKYO,
+            },
+        },
+    }
+}
+
+fn raw_input(vk: u16, scan: u16, extended: bool, up: bool) -> INPUT {
+    let mut flags = if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    if scan == 0 {
+        key_input(vk, 0, flags)
+    } else {
+        key_input(0, scan, flags | KEYEVENTF_SCANCODE)
+    }
+}
+
+fn append_key(target: &mut Vec<INPUT>, vk: u16, scan: u16, extended: bool) {
+    target.push(raw_input(vk, scan, extended, false));
+    target.push(raw_input(vk, scan, extended, true));
+}
+
+fn append_text(target: &mut Vec<INPUT>, text: &str) {
+    for unit in text.encode_utf16() {
+        target.push(key_input(0, unit, KEYEVENTF_UNICODE));
+        target.push(key_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+    }
+}
+
+fn append_modified(target: &mut Vec<INPUT>, mods: Modifiers, vk: u16, scan: u16, ext: bool) {
+    let keys = [
+        (mods.ctrl, VK_CONTROL),
+        (mods.shift, VK_SHIFT),
+        (mods.alt, VK_MENU),
+        (mods.win, VK_LWIN),
+    ];
+    let held: Vec<_> = keys
+        .into_iter()
+        .filter_map(|(required, key)| {
+            (required && unsafe { GetAsyncKeyState(i32::from(key)) >= 0 }).then_some(key)
+        })
+        .collect();
+    for &modifier in &held {
+        target.push(raw_input(modifier, 0, false, false));
+    }
+    append_key(target, vk, scan, ext);
+    for &modifier in held.iter().rev() {
+        target.push(raw_input(modifier, 0, false, true));
+    }
+}
+
+fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    if target == Focus::current() {
+        let count = unsafe {
+            SendInput(
+                batch.len() as u32,
+                batch.as_ptr(),
+                mem::size_of::<INPUT>() as i32,
+            )
+        };
+        if count != batch.len() as u32 {
+            return Err(io::Error::other("SendInput did not accept the full batch"));
+        }
+    }
+    batch.clear();
+    Ok(())
+}
+
+fn send_output(target: Focus, output: Vec<Output>) -> io::Result<()> {
+    let mut batch = Vec::new();
+    for item in output {
+        match item {
+            Output::Tap { vk, scan, extended } => append_key(&mut batch, vk, scan, extended),
+            Output::Sequence(strokes) => {
+                for stroke in strokes {
+                    match stroke.key {
+                        KeySpec::Scancode(scan, ext) => {
+                            append_modified(&mut batch, stroke.mods, 0, scan, ext)
+                        }
+                        KeySpec::VirtualKey(vk) => {
+                            append_modified(&mut batch, stroke.mods, vk, 0, false)
+                        }
+                        KeySpec::Char(c) => {
+                            let value =
+                                u16::try_from(u32::from(c)).ok().map_or(-1, |unit| unsafe {
+                                    VkKeyScanExW(unit, target.hkl as HKL)
+                                });
+                            if value == -1 {
+                                append_text(&mut batch, c.encode_utf8(&mut [0; 4]));
+                            } else {
+                                let mut mods = stroke.mods;
+                                mods.shift |= value & 0x100 != 0;
+                                mods.ctrl |= value & 0x200 != 0;
+                                mods.alt |= value & 0x400 != 0;
+                                append_modified(&mut batch, mods, value as u16 & 0xff, 0, false);
+                            }
+                        }
+                        KeySpec::DirectString(text) => append_text(&mut batch, &text),
+                        KeySpec::ImeOn | KeySpec::ImeOff => {
+                            send_batch(target, &mut batch)?;
+                            if target == Focus::current() {
+                                let open = isize::from(stroke.key == KeySpec::ImeOn);
+                                ime_message(target.ime_window(), IMC_SETOPENSTATUS, open);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    send_batch(target, &mut batch)
+}
+
+unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
+    if matches!(signal, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        return unsafe { PostThreadMessageW(MAIN_THREAD.load(Relaxed), WM_STOP, 0, 0) };
+    }
+    0
+}
+
+pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
+    Ok(Settings::parse(text)?.selection)
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args == [OsStr::new("--help")] {
+        println!(
+            "Usage: kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
+        );
+        return Ok(());
+    }
+    let (config, path) = match args.as_slice() {
+        [] => (Settings::parse("")?, None),
+        [path] => (
+            Settings::parse(&std::fs::read_to_string(Path::new(path))?)?,
+            Some(PathBuf::from(path)),
+        ),
+        _ => return Err("expected one settings filename or --help".into()),
+    };
+    let _instance = crate::resident_instance::ResidentInstance::acquire()?;
+    run_config(config, path)
+}
+
+fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
+    let initial = config.selection.read(path.as_deref())?;
+    let planes = initial.compile()?;
+    let poll_ime = config.ime == ImePolicy::Imm;
+    let monitor_needed = poll_ime || !config.exclusions.is_empty();
+    let mut exclusions = Exclusions::new(config.exclusions.clone());
+    let foreground = ForegroundState::default();
+    let enabled = config.enabled;
+    let runtime = Runtime::new(config, foreground.clone(), planes);
+    STATE.with(|slot| slot.replace(Some(runtime)));
+
+    unsafe {
+        let mut message = mem::zeroed::<MSG>();
+        PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_NOREMOVE);
+        MAIN_THREAD.store(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Relaxed,
+        );
+        if SetConsoleCtrlHandler(Some(stop_handler), 1) == 0 {
+            return Err(io::Error::last_os_error().into());
+        }
+        let tray = crate::windows_tray::Tray::start(
+            MAIN_THREAD.load(Relaxed),
+            WM_SET_ENABLED,
+            WM_STOP,
+            enabled,
+            path.is_some().then_some(WM_RELOAD_LAYOUT),
+        );
+        if let Err(error) = &tray {
+            eprintln!("Kikyo2: could not create the notification area window: {error}");
+        }
+        let hook = SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            Some(keyboard_hook),
+            GetModuleHandleW(ptr::null()),
+            0,
+        );
+        if hook.is_null() {
+            SetConsoleCtrlHandler(Some(stop_handler), 0);
+            return Err(io::Error::last_os_error().into());
+        }
+        let stopping = Arc::new(AtomicBool::new(false));
+        let monitor = monitor_needed.then(|| {
+            let stopping = stopping.clone();
+            let main_thread = MAIN_THREAD.load(Relaxed);
+            thread::spawn(move || {
+                while !stopping.load(Relaxed) {
+                    let focus = Focus::current();
+                    let allowed = exclusions.allows(focus.foreground as HWND);
+                    let mode = if poll_ime && allowed {
+                        probe_ime(focus)
+                    } else {
+                        Mode::Off
+                    };
+                    let next = ForegroundSample {
+                        focus,
+                        mode,
+                        allowed,
+                    };
+                    if let Ok(mut sample) = foreground.write()
+                        && *sample != next
+                    {
+                        *sample = next;
+                        PostThreadMessageW(main_thread, WM_NULL, 0, 0);
+                    }
+                    thread::sleep(Duration::from_millis(12));
+                }
+            })
+        });
+        let thread_id = MAIN_THREAD.load(Relaxed);
+        let updates = path.map(|path| {
+            Updates::watch(path, initial, parse_selection, move || {
+                PostThreadMessageW(thread_id, WM_NULL, 0, 0);
+            })
+        });
+        eprintln!("Kikyo2 running. Ctrl+C to stop.");
+        let result = event_loop(updates.as_ref());
+        stopping.store(true, Relaxed);
+        UnhookWindowsHookEx(hook);
+        SetConsoleCtrlHandler(Some(stop_handler), 0);
+        drop(tray);
+        if let Some(monitor) = monitor {
+            // A same-process window may be servicing a synchronous caption query.
+            while !monitor.is_finished() {
+                MsgWaitForMultipleObjectsEx(0, ptr::null(), 10, QS_SENDMESSAGE, 0);
+                PeekMessageW(
+                    &mut message,
+                    ptr::null_mut(),
+                    0,
+                    0,
+                    PM_NOREMOVE | PM_QS_SENDMESSAGE,
+                );
+            }
+            let _ = monitor.join();
+        }
+        STATE.with(|slot| slot.replace(None));
+        result
+    }
+}
+
+fn event_loop(updates: Option<&Updates>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut message = unsafe { mem::zeroed::<MSG>() };
+    loop {
+        while unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
+            if matches!(message.message, WM_QUIT | WM_STOP) {
+                return Ok(());
+            }
+            if message.hwnd.is_null() && message.message == WM_RELOAD_LAYOUT {
+                if let Some(updates) = updates {
+                    updates.request_reload();
+                }
+                continue;
+            }
+            if message.hwnd.is_null() && message.message == WM_SET_ENABLED {
+                STATE.with(|slot| {
+                    slot.borrow_mut()
+                        .as_mut()
+                        .unwrap()
+                        .set_enabled(message.wParam != 0)
+                });
+                continue;
+            }
+            unsafe {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        let pending = updates.and_then(Updates::latest).and_then(Result::ok);
+        let (focus, output, wait) = STATE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let state = slot.as_mut().unwrap();
+            if let Some(planes) = pending {
+                state.replace(planes);
+            }
+            state.update_context(state.shortcuts_held(None));
+            state.step(Input::Clock);
+            let wait = state.typing.next_deadline().map_or(u32::MAX, |deadline| {
+                deadline
+                    .saturating_sub(state.now())
+                    .div_ceil(1000)
+                    .min(u64::from(u32::MAX - 1)) as u32
+            });
+            (state.focus, mem::take(&mut state.out), wait)
+        });
+        if let Err(error) = send_output(focus, output) {
+            // Stop intercepting if the output path no longer works.
+            return Err(error.into());
+        }
+        let status = unsafe {
+            MsgWaitForMultipleObjectsEx(0, ptr::null(), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+        };
+        if status == WAIT_FAILED {
+            return Err(io::Error::last_os_error().into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_runtime(settings: Settings) -> Runtime {
+        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        Runtime::new(settings, ForegroundState::default(), planes)
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain([0]).collect()
+    }
+
+    #[test]
+    fn settings_compile_each_bundled_profile_before_hook_installation() {
+        for (name, has_space_plane) in [
+            ("shingeta", false),
+            ("shingeta-kana", false),
+            ("naginata-horizontal", true),
+            ("naginata-vertical", true),
+        ] {
+            let settings = Settings::parse(&format!("profile={name}\nime=always")).unwrap();
+
+            assert_eq!(
+                !settings
+                    .selection
+                    .read(None)
+                    .unwrap()
+                    .compile()
+                    .unwrap()
+                    .thumbs
+                    .is_empty(),
+                has_space_plane
+            );
+        }
+        assert!(Settings::parse("profile=missing").is_err());
+    }
+
+    #[test]
+    fn pausing_cancels_pending_presses_and_drains_their_releases() {
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: 3,
+        };
+        let sample = ForegroundSample {
+            focus,
+            mode: Mode::Off,
+            allowed: true,
+        };
+        let mut state = test_runtime(Settings::parse("ime=always").unwrap());
+        let key = physical_key(0x1e, false);
+        state.apply_context(focus, sample, false);
+        assert!(state.step(Input::Down(key)));
+        assert!(state.out.is_empty());
+
+        state.set_enabled(false);
+        state.apply_context(focus, sample, false);
+        assert!(state.step(Input::Up(key)));
+        assert!(state.out.is_empty());
+        assert!(!state.step(Input::Down(key)));
+        assert!(!state.step(Input::Up(key)));
+
+        state.set_enabled(true);
+        state.apply_context(focus, sample, false);
+        assert!(state.step(Input::Down(key)));
+        assert!(state.step(Input::Up(key)));
+        assert_eq!(state.out.len(), 1);
+        state.set_enabled(false);
+        assert!(state.out.is_empty());
+    }
+
+    #[test]
+    fn exclusion_cancels_pending_press_and_preserves_its_release_route() {
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: 3,
+        };
+        let unknown = Focus {
+            foreground: 4,
+            control: 5,
+            hkl: 6,
+        };
+        let settings = Settings::parse("ime=always\nexclude-title=private").unwrap();
+        let mut state = test_runtime(settings);
+        let mut sample = ForegroundSample {
+            focus,
+            mode: Mode::Off,
+            allowed: true,
+        };
+        state.apply_context(unknown, sample, false);
+        assert!(!state.context.enabled);
+
+        state.apply_context(focus, sample, false);
+        let key = physical_key(0x1e, false);
+        assert!(state.step(Input::Down(key)));
+        assert!(state.out.is_empty());
+
+        sample.allowed = false;
+        state.apply_context(focus, sample, false);
+        assert!(!state.context.enabled);
+        assert!(state.step(Input::Up(key)));
+        assert!(state.out.is_empty());
+        assert!(!state.step(Input::Down(key)));
+        assert!(!state.step(Input::Up(key)));
+
+        sample.allowed = true;
+        state.apply_context(focus, sample, false);
+        assert!(state.step(Input::Down(key)));
+        state.step(Input::Boundary);
+        assert_eq!(state.out.len(), 1);
+        state.apply_context(unknown, sample, false);
+        assert!(state.out.is_empty(), "previous target's queued output");
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_delivers_naginata_chord_enter_and_space_plane() {
+        check_native_edit(
+            "profile=naginata-horizontal\nime=always",
+            "teli\r\nse ",
+            &[
+                (40, &[(0x32, false), (0x12, false), (0x25, false)]), // M E K
+                (
+                    40,
+                    &[
+                        (0x32, true),
+                        (0x12, true),
+                        (0x25, true),
+                        (0x1c, false),
+                        (0x1c, true),
+                    ],
+                ),
+                (80, &[(0x39, false)]),
+                (40, &[(0x1e, false), (0x1e, true), (0x39, true)]),
+                (0, &[(0x39, false), (0x39, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_delivers_shingeta_before_enter() {
+        check_native_edit(
+            "profile=shingeta\nime=always",
+            "rilyo\r\n",
+            &[
+                (10, &[(0x1e, false), (0x18, false)]), // A O
+                (
+                    0,
+                    &[(0x1e, true), (0x18, true), (0x1c, false), (0x1c, true)],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_leaves_an_excluded_window_untouched() {
+        check_native_edit(
+            "profile=shingeta\nime=always\nexclude-title=native smoke test",
+            "ao",
+            &[
+                (10, &[(0x1e, false), (0x18, false)]),
+                (0, &[(0x1e, true), (0x18, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_applies_scoped_exclusion_only_to_the_matching_app() {
+        let executable = std::env::current_exe().unwrap();
+        for (app, expected) in [
+            (executable.to_str().unwrap(), "ao"),
+            ("unrelated.exe", "rilyo"),
+        ] {
+            let rule = serde_json::json!({"app":app,"title":"native smoke test"});
+            check_native_edit(
+                &format!("profile=shingeta\nime=always\nexclude-target={rule}"),
+                expected,
+                &[
+                    (10, &[(0x1e, false), (0x18, false)]),
+                    (0, &[(0x1e, true), (0x18, true)]),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_applies_external_kky_prefix_once() {
+        check_native_layout(
+            "[ローマ字シフト無し]\na,c\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=prefix",
+            "cba",
+            &[
+                (35, &[(0x39, false), (0x39, true)]),
+                (35, &[(0x03, false), (0x03, true)]),
+                (35, &[(0x02, false), (0x02, true)]),
+                (0, &[(0x02, false), (0x02, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_recognizes_external_kky_timed_thumb_and_late_tap() {
+        check_native_layout(
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native",
+            "ba ",
+            &[
+                (40, &[(0x39, false), (0x02, false)]),
+                (35, &[(0x02, true), (0x39, true)]),
+                (80, &[(0x39, false)]),
+                (25, &[(0x02, false), (0x02, true)]),
+                (0, &[(0x39, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_uses_left_alt_as_an_extended_thumb() {
+        check_native_layout(
+            "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n;@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=space",
+            "ba ",
+            &[
+                (40, &[(0x38, false)]),
+                (35, &[(0x02, false), (0x02, true), (0x38, true)]),
+                (35, &[(0x02, false), (0x02, true)]),
+                (0, &[(0x38, false), (0x38, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_repeats_the_timed_thumb_without_an_extra_tap() {
+        check_native_layout(
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=space\n;@kikyo2 thumb.left.repeat=true\n;@kikyo2 character.repeat_assigned=false",
+            "  a",
+            &[
+                (60, &[(0x39, false)]),
+                (40, &[(0x39, false)]),
+                (40, &[(0x39, false)]),
+                (30, &[(0x39, true)]),
+                (35, &[(0x02, false)]),
+                (35, &[(0x02, true)]),
+            ],
+        );
+    }
+
+    fn check_native_layout(contents: &str, expected: &'static str, groups: &'static [TimedKeys]) {
+        let layout = TempInput::new("kky", contents);
+        check_native_edit(
+            &format!("ime=always\nlayout={}", layout.0.display()),
+            expected,
+            groups,
+        );
+    }
+
+    struct TempInput(PathBuf);
+
+    impl Drop for TempInput {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    impl TempInput {
+        fn new(extension: &str, contents: &str) -> Self {
+            use std::io::Write;
+            let unique = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "kikyo2-native-{}-{unique}.{extension}",
+                std::process::id()
+            ));
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+                .unwrap();
+            let file_path = Self(path);
+            writeln!(file, "{contents}").unwrap();
+            drop(file);
+            file_path
+        }
+    }
+
+    type TimedKeys = (u64, &'static [(u16, bool)]);
+
+    fn check_native_edit(settings: &str, expected: &'static str, groups: &'static [TimedKeys]) {
+        check_native_edit_with_reload(settings, expected, groups, None);
+    }
+
+    struct Reload {
+        path: PathBuf,
+        before_group: usize,
+        text: String,
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_switches_registration_tuning_while_running() {
+        let config = |id| {
+            format!(
+                "ime=always\nactive-layout={id}\n[layout.fast]\nprofile=shingeta\n[layout.strict]\nprofile=shingeta\noverride.timing.mode=overlap\noverride.timing.overlap_min_percent=100\n"
+            )
+        };
+        let initial = config("fast");
+        let settings = TempInput::new("ini", &initial);
+        check_native_edit_with_reload(
+            &initial,
+            "rilyonoga",
+            &[
+                (40, &[(0x1e, false), (0x18, false)]),
+                (45, &[(0x1e, true)]),
+                (80, &[(0x18, true)]),
+                (40, &[(0x1e, false), (0x18, false)]),
+                (45, &[(0x1e, true)]),
+                (45, &[(0x18, true)]),
+            ],
+            Some(Reload {
+                path: settings.0.clone(),
+                before_group: 3,
+                text: config("strict"),
+            }),
+        );
+    }
+
+    fn check_native_edit_with_reload(
+        settings: &str,
+        expected: &'static str,
+        groups: &'static [TimedKeys],
+        reload: Option<Reload>,
+    ) {
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide("Kikyo2 native smoke test").as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                30,
+                30,
+                500,
+                180,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                GetModuleHandleW(ptr::null()),
+                ptr::null(),
+            )
+        };
+        assert!(!window.is_null(), "{}", io::Error::last_os_error());
+        let edit = unsafe {
+            CreateWindowExW(
+                0,
+                wide("EDIT").as_ptr(),
+                wide("").as_ptr(),
+                WS_CHILD | WS_VISIBLE | ES_MULTILINE as u32 | ES_WANTRETURN as u32,
+                0,
+                0,
+                400,
+                120,
+                window,
+                ptr::null_mut(),
+                GetModuleHandleW(ptr::null()),
+                ptr::null(),
+            )
+        };
+        assert!(!edit.is_null());
+        unsafe {
+            ImmAssociateContext(edit, ptr::null_mut());
+            SetForegroundWindow(window);
+            SetActiveWindow(window);
+            SetFocus(edit);
+        }
+        if Focus::current().foreground != window as usize {
+            unsafe {
+                DestroyWindow(window);
+            }
+            panic!("Windows did not activate the test EDIT window");
+        }
+        TEST_WINDOW.store(window as usize, Relaxed);
+        let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let window_id = window as usize;
+        let edit_id = edit as usize;
+        let config_path = reload.as_ref().map(|change| change.path.clone());
+        let input = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            let drive = || -> io::Result<()> {
+                let send = |keys: &[(u16, bool)]| -> io::Result<()> {
+                    if Focus::current().foreground != window_id {
+                        return Err(io::Error::other("test window lost focus"));
+                    }
+                    let events: Vec<_> = keys
+                        .iter()
+                        .map(|&(scan, up)| {
+                            let mut input = raw_input(0, scan, false, up);
+                            input.Anonymous.ki.dwExtraInfo = TEST_INPUT;
+                            input
+                        })
+                        .collect();
+                    let sent = unsafe {
+                        SendInput(
+                            events.len() as u32,
+                            events.as_ptr(),
+                            mem::size_of::<INPUT>() as i32,
+                        )
+                    };
+                    if sent == events.len() as u32 {
+                        Ok(())
+                    } else {
+                        Err(io::Error::last_os_error())
+                    }
+                };
+                for (group, &(delay, keys)) in groups.iter().enumerate() {
+                    if let Some(change) = &reload
+                        && change.before_group == group
+                    {
+                        std::fs::write(&change.path, &change.text)?;
+                        thread::sleep(Duration::from_millis(900));
+                    }
+                    send(keys)?;
+                    thread::sleep(Duration::from_millis(delay));
+                }
+                for _ in 0..30 {
+                    let mut len = 0;
+                    let read = unsafe {
+                        SendMessageTimeoutW(
+                            edit_id as HWND,
+                            WM_GETTEXTLENGTH,
+                            0,
+                            0,
+                            SMTO_ABORTIFHUNG | SMTO_BLOCK,
+                            20,
+                            &mut len,
+                        )
+                    };
+                    if read != 0 && len >= expected.len() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(15));
+                }
+                Ok(())
+            };
+            let result = drive();
+            unsafe {
+                PostThreadMessageW(id, WM_STOP, 0, 0);
+            }
+            result
+        });
+        let run = run_config(Settings::parse(settings).unwrap(), config_path);
+        let result = input.join().unwrap();
+        let mut buffer = [0u16; 64];
+        let len = unsafe { GetWindowTextW(edit, buffer.as_mut_ptr(), buffer.len() as i32) };
+        unsafe {
+            DestroyWindow(window);
+        }
+        TEST_WINDOW.store(0, Relaxed);
+        run.unwrap();
+        result.unwrap();
+        assert_eq!(String::from_utf16_lossy(&buffer[..len as usize]), expected);
+    }
+}

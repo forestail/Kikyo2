@@ -1,0 +1,5 @@
+# Preserve the original bytes of the legacy compatibility files.
+layout/*.kky -text
+layout/*.yab -text
+layout/*.bnz -text
+map/*.txt -text

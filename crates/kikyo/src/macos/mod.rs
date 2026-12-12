@@ -1,0 +1,682 @@
+mod ffi;
+mod keys;
+
+pub(crate) fn supports_virtual_thumb(key: kikyo_core::Key) -> bool {
+    let kikyo_core::Key(raw) = key;
+    keys::native(raw & 0x7fff, raw & 0x8000 != 0).is_some()
+}
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use kikyo_core::legacy::{KeySpec, KeyStroke, Modifiers};
+use kikyo_core::{Context, Input, Key, Time};
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::NSWorkspace;
+
+use crate::profile::{Planes, Selection, Updates};
+use crate::typing::Typing;
+use ffi::*;
+
+const ANNOTATED_SESSION: u32 = 2;
+const LEFT_MOUSE_DOWN: u32 = 1;
+const RIGHT_MOUSE_DOWN: u32 = 3;
+const KEY_DOWN: u32 = 10;
+const KEY_UP: u32 = 11;
+const FLAGS_CHANGED: u32 = 12;
+const TAP_TIMEOUT: u32 = 0xffff_fffe;
+const TAP_DISABLED: u32 = 0xffff_ffff;
+const FIELD_REPEAT: u32 = 8;
+const FIELD_KEY: u32 = 9;
+const FIELD_TARGET_PID: u32 = 40;
+const FIELD_MARKER: u32 = 42;
+const MARKER: i64 = 0x4b49_4b32;
+const SHIFT: u64 = 1 << 17;
+const CTRL: u64 = 1 << 18;
+const ALT: u64 = 1 << 19;
+const COMMAND: u64 = 1 << 20;
+const SHORTCUT: u64 = CTRL | ALT | COMMAND;
+const SPACE: u16 = 0x31;
+const PROBE_INTERVAL: Duration = Duration::from_millis(15);
+const MAX_SAMPLE_AGE: Duration = Duration::from_millis(120);
+
+struct Settings {
+    selection: Selection,
+    always: bool,
+    enabled: bool,
+    bundles: Vec<String>,
+    titles: Vec<String>,
+    targets: Vec<crate::target_exclusion::TargetExclusion>,
+}
+
+impl Settings {
+    fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let (selection, fields) = Selection::settings(text)?;
+        let mut settings = Self {
+            selection,
+            always: false,
+            enabled: true,
+            bundles: Vec::new(),
+            titles: Vec::new(),
+            targets: Vec::new(),
+        };
+        for (key, value, at) in fields {
+            let invalid = || format!("{}:{}: unknown setting or value", at.line, at.column);
+            match (key, value) {
+                ("ime", "source") => settings.always = false,
+                ("ime", "always") => settings.always = true,
+                ("enabled", "true") => settings.enabled = true,
+                ("enabled", "false") => settings.enabled = false,
+                ("exclude-bundle", value) if !value.is_empty() => {
+                    settings.bundles.push(value.to_lowercase())
+                }
+                ("exclude-title", value) if !value.is_empty() => {
+                    settings.titles.push(value.to_lowercase())
+                }
+                ("exclude-target", value) => settings.targets.push(
+                    crate::target_exclusion::TargetExclusion::parse(value)
+                        .map_err(|error| format!("{}:{}: {error}", at.line, at.column))?,
+                ),
+                _ => return Err(invalid().into()),
+            }
+        }
+        Ok(settings)
+    }
+}
+
+#[derive(Clone)]
+struct Sample {
+    pid: i32,
+    focus: u64,
+    title: Option<String>,
+    time: Instant,
+}
+
+type SharedSample = Arc<RwLock<Option<Sample>>>;
+
+fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: bool) {
+    let Some(system) = (unsafe { Owned::new(AXUIElementCreateSystemWide()) }) else {
+        return;
+    };
+    let (Some(focused), Some(window_name), Some(title_name)) = (
+        cf_string(c"AXFocusedUIElement"),
+        cf_string(c"AXFocusedWindow"),
+        cf_string(c"AXTitle"),
+    ) else {
+        return;
+    };
+    unsafe {
+        AXUIElementSetMessagingTimeout(system.as_ptr(), 0.018);
+    }
+    let mut previous: Option<(i32, Owned, Owned)> = None;
+    let mut revision = 0;
+    while !stop.load(Relaxed) {
+        let observed = Instant::now();
+        let mut lookup = || {
+            let control = attribute(&system, &focused)?;
+            let mut pid = 0;
+            if unsafe { AXUIElementGetPid(control.as_ptr(), &mut pid) } != 0 || pid <= 0 {
+                return None;
+            }
+            let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }?;
+            unsafe {
+                AXUIElementSetMessagingTimeout(app.as_ptr(), 0.018);
+            }
+            let window = attribute(&app, &window_name)?;
+            let title = if title_needed {
+                title(&window, &title_name)
+            } else {
+                None
+            };
+            if previous
+                .as_ref()
+                .is_none_or(|(last_pid, last_control, last_window)| {
+                    pid != *last_pid || !control.same(last_control) || !window.same(last_window)
+                })
+            {
+                revision += 1;
+                previous = Some((pid, control, window));
+            }
+            Some(Sample {
+                pid,
+                focus: revision,
+                title,
+                time: observed,
+            })
+        };
+        let sample = lookup();
+        if sample.is_none() {
+            previous = None;
+        }
+        if let Ok(mut target) = published.write() {
+            *target = sample;
+        }
+        thread::sleep(PROBE_INTERVAL);
+    }
+}
+
+fn foreground(bundle_needed: bool) -> Option<(i32, Option<String>)> {
+    autoreleasepool(|_| {
+        let application = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+        Some((
+            application.processIdentifier(),
+            if bundle_needed {
+                application.bundleIdentifier().map(|id| id.to_string())
+            } else {
+                None
+            },
+        ))
+    })
+}
+
+fn japanese_source(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    (id.contains("japanese") || id.contains("kotoeri") || id.contains("atok"))
+        && !id.contains("roman")
+        && !id.contains("alphanumeric")
+}
+
+enum Output {
+    Sequence(Vec<KeyStroke>),
+    Tap(u16, u64),
+}
+
+struct Runtime {
+    start: Instant,
+    settings: Settings,
+    typing: Typing,
+    context: Context,
+    focus: Option<(i32, u64)>,
+    source: Option<String>,
+    shortcut: bool,
+    tap: Ref,
+    pressed: BTreeSet<Key>,
+    virtual_thumbs: BTreeSet<Key>,
+    captured_modifiers: u64,
+    deferred: BTreeMap<Key, u64>,
+    out: Vec<Output>,
+    tap_disabled: bool,
+    invalid_before: Option<Instant>,
+}
+
+impl Runtime {
+    fn new(settings: Settings, planes: Planes) -> Self {
+        let context = Context {
+            generation: 0,
+            enabled: false,
+        };
+        Self {
+            virtual_thumbs: planes.virtual_thumbs.clone(),
+            captured_modifiers: 0,
+            start: Instant::now(),
+            settings,
+            typing: Typing::new(planes, context),
+            context,
+            focus: None,
+            source: None,
+            shortcut: false,
+            tap: ptr::null_mut(),
+            pressed: BTreeSet::new(),
+            deferred: BTreeMap::new(),
+            out: Vec::new(),
+            tap_disabled: false,
+            invalid_before: None,
+        }
+    }
+
+    fn now(&self) -> Time {
+        self.start.elapsed().as_micros() as u64
+    }
+
+    fn update(&mut self, focus: Option<(i32, u64)>, source: Option<String>) {
+        let source_allowed = self.settings.always || source.as_deref().is_some_and(japanese_source);
+        let enabled = self.settings.enabled && focus.is_some() && !self.shortcut && source_allowed;
+        if self.focus != focus || self.source != source || self.context.enabled != enabled {
+            self.focus = focus;
+            self.source = source;
+            self.invalidate(enabled);
+        }
+    }
+
+    fn invalidate(&mut self, enabled: bool) {
+        self.out.clear();
+        self.typing.cancel_layers();
+        self.context.generation = self.context.generation.wrapping_add(1);
+        self.context.enabled = enabled;
+    }
+
+    fn replace(&mut self, planes: Planes) {
+        self.out.clear();
+        self.context.generation = self.context.generation.wrapping_add(1);
+        self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
+        self.typing.replace(planes);
+    }
+
+    fn step(&mut self, input: Input) -> bool {
+        let at = self.now();
+        let out = &mut self.out;
+        self.typing.step(at, self.context, input, |strokes| {
+            out.push(Output::Sequence(strokes.to_vec()));
+        })
+    }
+
+    fn modifier_changed(&mut self, code: u16, flags: u64, target: i32) -> bool {
+        if let Some(side) = keys::modifier_side(code) {
+            if self.captured_modifiers & side != 0 {
+                if flags & side == 0 {
+                    let visible = keys::visible_flags(flags, self.captured_modifiers);
+                    self.keyboard(code, visible, true, false, target);
+                    self.captured_modifiers &= !side;
+                }
+                return true;
+            }
+            if flags & side != 0
+                && self.context.enabled
+                && self.focus.is_some_and(|(pid, _)| pid == target)
+                && keys::normalized(code).is_some_and(|key| self.virtual_thumbs.contains(&key))
+            {
+                let visible = keys::visible_flags(flags, self.captured_modifiers | side);
+                if visible & SHORTCUT == 0 && self.keyboard(code, visible, false, false, target) {
+                    self.captured_modifiers |= side;
+                    return true;
+                }
+            }
+        }
+        self.shortcut = keys::visible_flags(flags, self.captured_modifiers) & SHORTCUT != 0;
+        if self.shortcut && self.context.enabled {
+            self.invalidate(false);
+        }
+        false
+    }
+
+    fn keyboard(&mut self, code: u16, flags: u64, up: bool, repeat: bool, target: i32) -> bool {
+        self.shortcut = flags & SHORTCUT != 0;
+        let wrong_target = self.focus.is_some_and(|(pid, _)| target != pid);
+        if self.context.enabled && (self.shortcut || wrong_target) {
+            self.invalidate(false);
+        }
+        if wrong_target {
+            self.invalid_before = Some(Instant::now());
+        }
+        let Some(key) = keys::normalized(code) else {
+            return false;
+        };
+        let input = if up {
+            self.pressed.remove(&key);
+            Input::Up(key)
+        } else if !repeat && self.pressed.insert(key) {
+            Input::Down(key)
+        } else {
+            Input::Repeat(key)
+        };
+        if let Some(generation) = self.deferred.get(&key).copied() {
+            if up {
+                self.deferred.remove(&key);
+            } else if generation == self.context.generation
+                && !self.typing.suppress_unassigned_repeat(input, self.context)
+            {
+                self.out.push(Output::Tap(code, flags));
+            }
+            return true;
+        }
+        if self.step(input) {
+            return true;
+        }
+        let editing =
+            matches!(code, SPACE | 0x24 | 0x30 | 0x33 | 0x73..=0x75 | 0x77 | 0x79 | 0x7b..=0x7e);
+        if !up && editing {
+            self.step(Input::Boundary);
+        }
+        if matches!(input, Input::Down(_)) && self.context.enabled && editing {
+            self.out.push(Output::Tap(code, flags));
+            self.deferred.insert(key, self.context.generation);
+            return true;
+        }
+        false
+    }
+}
+
+unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref) -> Ref {
+    // The run loop and callback run on the same thread. The pointer remains
+    // valid until the mach port is invalidated and its source removed.
+    let state = unsafe { &mut *runtime.cast::<Runtime>() };
+    if matches!(kind, TAP_TIMEOUT | TAP_DISABLED) {
+        state.invalidate(false);
+        state.typing.reset_physical_state();
+        state.pressed.clear();
+        state.captured_modifiers = 0;
+        state.deferred.clear();
+        state.focus = None;
+        state.invalid_before = Some(Instant::now());
+        state.tap_disabled = kind == TAP_DISABLED;
+        if kind == TAP_TIMEOUT {
+            unsafe { CGEventTapEnable(state.tap, true) };
+        }
+        return event;
+    }
+    if event.is_null() || unsafe { CGEventGetIntegerValueField(event, FIELD_MARKER) } == MARKER {
+        return event;
+    }
+    let flags = unsafe { CGEventGetFlags(event) };
+    let visible = keys::visible_flags(flags, state.captured_modifiers);
+    if visible != flags {
+        unsafe { CGEventSetFlags(event, visible) };
+    }
+    if matches!(kind, LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN) {
+        state.invalidate(false);
+        state.invalid_before = Some(Instant::now());
+        return event;
+    }
+    let code = unsafe { CGEventGetIntegerValueField(event, FIELD_KEY) } as u16;
+    let pid = unsafe { CGEventGetIntegerValueField(event, FIELD_TARGET_PID) } as i32;
+    let consumed = match kind {
+        FLAGS_CHANGED => state.modifier_changed(code, flags, pid),
+        KEY_DOWN | KEY_UP => {
+            let repeat = unsafe { CGEventGetIntegerValueField(event, FIELD_REPEAT) } != 0;
+            state.keyboard(code, visible, kind == KEY_UP, repeat, pid)
+        }
+        _ => false,
+    };
+    if consumed { ptr::null_mut() } else { event }
+}
+
+fn modifiers(mods: Modifiers) -> u64 {
+    (u64::from(mods.shift) * SHIFT)
+        | (u64::from(mods.ctrl) * CTRL)
+        | (u64::from(mods.alt) * ALT)
+        | (u64::from(mods.win) * COMMAND)
+}
+
+fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) {
+    for down in [true, false] {
+        unsafe {
+            let Some(event) = Owned::new(CGEventCreateKeyboardEvent(ptr::null_mut(), code, down))
+            else {
+                return;
+            };
+            CGEventSetFlags(event.as_ptr(), flags);
+            CGEventSetIntegerValueField(event.as_ptr(), FIELD_MARKER, MARKER);
+            CGEventSetIntegerValueField(event.as_ptr(), FIELD_REPEAT, 0);
+            if down && !utf16.is_empty() {
+                CGEventKeyboardSetUnicodeString(event.as_ptr(), utf16.len(), utf16.as_ptr());
+            }
+            CGEventPostToPid(pid, event.as_ptr());
+        }
+    }
+}
+
+fn post_output(pid: i32, output: Vec<Output>) {
+    for item in output {
+        match item {
+            Output::Tap(code, flags) => post_key(pid, code, flags, &[]),
+            Output::Sequence(strokes) => {
+                for stroke in strokes {
+                    let flags = modifiers(stroke.mods);
+                    let code = match stroke.key {
+                        KeySpec::Char(c) => {
+                            if let Some((code, shift)) = keys::from_char(c) {
+                                post_key(pid, code, flags | (u64::from(shift) * SHIFT), &[]);
+                            } else {
+                                post_key(pid, 0, flags, c.encode_utf16(&mut [0; 2]));
+                            }
+                            continue;
+                        }
+                        KeySpec::DirectString(text) => {
+                            for c in text.chars() {
+                                post_key(pid, 0, flags, c.encode_utf16(&mut [0; 2]));
+                            }
+                            continue;
+                        }
+                        KeySpec::Scancode(scan, extended) => keys::native(scan, extended),
+                        KeySpec::VirtualKey(vk) => keys::from_vk(vk),
+                        KeySpec::ImeOn => Some(0x68),  // JIS Kana
+                        KeySpec::ImeOff => Some(0x66), // JIS Eisu
+                    };
+                    if let Some(code) = code {
+                        post_key(pid, code, flags, &[]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn current_target(
+    settings: &Settings,
+    sample: Option<&Sample>,
+    invalid_before: Option<Instant>,
+) -> Option<(i32, u64)> {
+    let sample = sample?;
+    let needs_bundle = !settings.bundles.is_empty() || !settings.targets.is_empty();
+    let (pid, bundle) = foreground(needs_bundle)?;
+    if sample.pid != pid
+        || sample.time.elapsed() > MAX_SAMPLE_AGE
+        || invalid_before.is_some_and(|time| sample.time < time)
+    {
+        return None;
+    }
+    if needs_bundle {
+        let bundle = bundle?;
+        if settings.bundles.contains(&bundle.to_lowercase()) {
+            return None;
+        }
+        for rule in settings.targets.iter().filter(|rule| rule.app == bundle) {
+            if rule.title.is_empty() || sample.title.as_deref()?.contains(&rule.title) {
+                return None;
+            }
+        }
+    }
+    if !settings.titles.is_empty() {
+        let title = sample.title.as_ref()?.to_lowercase();
+        if settings.titles.iter().any(|rule| title.contains(rule)) {
+            return None;
+        }
+    }
+    Some((pid, sample.focus))
+}
+
+pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
+    Ok(Settings::parse(text)?.selection)
+}
+
+pub fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args == [OsStr::new("--help")] {
+        println!(
+            "Usage: kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
+        );
+        return Ok(());
+    }
+    if args == [OsStr::new("--request-permissions")] {
+        let listening = unsafe { CGRequestListenEventAccess() };
+        let posting = unsafe { CGRequestPostEventAccess() };
+        if listening && posting && unsafe { AXIsProcessTrusted() } {
+            return Ok(());
+        }
+        return Err("enable Kikyo2 under Accessibility and Input Monitoring in System Settings, then restart".into());
+    }
+    let (config, path) = match args.as_slice() {
+        [] => (Settings::parse("")?, None),
+        [path] => (
+            Settings::parse(&std::fs::read_to_string(Path::new(path))?)?,
+            Some(PathBuf::from(path)),
+        ),
+        _ => return Err("expected a settings file or --help".into()),
+    };
+    let _instance = crate::resident_instance::ResidentInstance::acquire()?;
+    if !unsafe {
+        AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
+    } {
+        return Err("grant Accessibility and Input Monitoring permissions in System Settings, then restart; use --request-permissions to request access".into());
+    }
+    let initial = config.selection.read(path.as_deref())?;
+    let mut state = Box::new(Runtime::new(config, initial.compile()?));
+    let updates = path.map(|path| Updates::watch(path, initial, parse_selection, || {}));
+    let tap = unsafe {
+        Owned::new(CGEventTapCreate(
+            ANNOTATED_SESSION,
+            0,
+            0,
+            (1 << KEY_DOWN)
+                | (1 << KEY_UP)
+                | (1 << FLAGS_CHANGED)
+                | (1 << LEFT_MOUSE_DOWN)
+                | (1 << RIGHT_MOUSE_DOWN),
+            event_tap,
+            (&mut *state as *mut Runtime).cast(),
+        ))
+    }
+    .ok_or("could not create the macOS keyboard Event Tap")?;
+    state.tap = tap.as_ptr();
+    let source = unsafe {
+        Owned::new(CFMachPortCreateRunLoopSource(
+            ptr::null_mut(),
+            tap.as_ptr(),
+            0,
+        ))
+    }
+    .ok_or("could not attach the macOS Event Tap to the run loop")?;
+    let shared = SharedSample::default();
+    let stop = Arc::new(AtomicBool::new(false));
+    let title_needed = !state.settings.titles.is_empty()
+        || state
+            .settings
+            .targets
+            .iter()
+            .any(|rule| !rule.title.is_empty());
+    let monitor = {
+        let shared = shared.clone();
+        let stop = stop.clone();
+        thread::spawn(move || monitor_focus(shared, stop, title_needed))
+    };
+    let loop_ref = unsafe { CFRunLoopGetCurrent() };
+    let mode = unsafe { kCFRunLoopDefaultMode };
+    unsafe {
+        CFRunLoopAddSource(loop_ref, source.as_ptr(), mode);
+        CGEventTapEnable(tap.as_ptr(), true);
+    }
+    eprintln!("Kikyo2 running. Ctrl+C to stop.");
+    let mut sample = None;
+    let mut source_id = input_source();
+    let mut next_probe = Instant::now();
+    while !state.tap_disabled {
+        if let Some(Ok(planes)) = updates.as_ref().and_then(Updates::latest) {
+            state.replace(planes);
+        }
+        if let Ok(latest) = shared.try_read() {
+            sample = latest.clone();
+        }
+        let now = Instant::now();
+        if now >= next_probe {
+            source_id = input_source();
+            next_probe = now + PROBE_INTERVAL;
+        }
+        let target = current_target(&state.settings, sample.as_ref(), state.invalid_before);
+        state.update(target, source_id.clone());
+        state.step(Input::Clock);
+        if let Some((pid, _)) = target
+            && !state.out.is_empty()
+        {
+            // Re-read source and focus before posting, including changes that
+            // occurred between the callback and this part of the run loop.
+            let latest = shared.try_read().ok().and_then(|value| value.clone());
+            source_id = input_source();
+            let checked = current_target(&state.settings, latest.as_ref(), state.invalid_before);
+            state.update(checked, source_id.clone());
+            if checked == target && state.context.enabled {
+                post_output(pid, std::mem::take(&mut state.out));
+            }
+        }
+        let wait = state
+            .typing
+            .next_deadline()
+            .map_or(PROBE_INTERVAL, |deadline| {
+                Duration::from_micros(deadline.saturating_sub(state.now())).min(PROBE_INTERVAL)
+            });
+        // A nonzero wait lets the run loop deliver new events at an exact deadline.
+        if matches!(
+            unsafe { CFRunLoopRunInMode(mode, wait.as_secs_f64().max(0.000_001), 1) },
+            1 | 2
+        ) {
+            break;
+        }
+    }
+    unsafe {
+        CGEventTapEnable(tap.as_ptr(), false);
+        CFMachPortInvalidate(tap.as_ptr());
+        CFRunLoopRemoveSource(loop_ref, source.as_ptr(), mode);
+    }
+    stop.store(true, Relaxed);
+    let _ = monitor.join();
+    if state.tap_disabled {
+        return Err("macOS disabled the keyboard Event Tap; check permissions and restart".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn japanese_source_identifiers_exclude_ascii_modes() {
+        assert!(japanese_source("com.apple.inputmethod.Kotoeri.Japanese"));
+        assert!(japanese_source("com.google.inputmethod.Japanese.base"));
+        assert!(!japanese_source("com.apple.inputmethod.Kotoeri.Roman"));
+        assert!(!japanese_source("com.apple.keylayout.US"));
+    }
+
+    #[test]
+    fn option_thumb_preserves_other_option_and_drains_release_after_reload() {
+        let settings = Settings::parse("ime=always").unwrap();
+        let planes = crate::profile::Snapshot::File {
+            path: "extended.kky".into(),
+            bytes: concat!(
+                "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n",
+                ";@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n",
+                ";@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=space\n",
+            )
+            .as_bytes()
+            .to_vec(),
+        }
+        .compile()
+        .unwrap();
+        let base = settings.selection.read(None).unwrap().compile().unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.update(Some((10, 1)), None);
+        let left = keys::modifier_side(0x3a).unwrap();
+        let right = keys::modifier_side(0x3d).unwrap();
+        assert!(state.modifier_changed(0x3a, ALT | left, 10));
+        assert_eq!(state.captured_modifiers, left);
+        assert!(!state.modifier_changed(0x3d, ALT | left | right, 10));
+        assert!(!state.context.enabled);
+        state.replace(base);
+        assert!(state.modifier_changed(0x3a, ALT | right, 10));
+        assert_eq!(state.captured_modifiers, 0);
+        assert!(state.out.is_empty());
+        assert!(!state.modifier_changed(0x3d, 0, 10));
+        state.update(Some((10, 1)), None);
+        assert!(state.context.enabled);
+        assert!(!state.modifier_changed(0x3a, ALT | left, 10));
+    }
+
+    #[test]
+    fn switching_event_target_cancels_pending_press_and_drains_release() {
+        let settings = Settings::parse("ime=always").unwrap();
+        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.update(Some((10, 1)), None);
+        assert!(state.keyboard(0x00, 0, false, false, 10));
+        assert!(state.out.is_empty());
+        assert!(state.keyboard(0x00, 0, true, false, 11));
+        assert!(state.out.is_empty());
+        assert!(!state.keyboard(0x00, 0, false, true, 11));
+        assert!(!state.context.enabled);
+    }
+}

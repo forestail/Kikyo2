@@ -1,0 +1,667 @@
+use std::collections::BTreeSet;
+
+use kikyo_core::legacy::{Cell, KeySpec, KeyStroke, Modifiers, ThumbMode};
+use kikyo_core::{Context, Engine, Input, Key, Layout, Time, Timing};
+
+use crate::profile::{Planes, Thumb};
+
+struct HeldThumb {
+    slot: usize,
+    used: bool,
+    repeated: bool,
+}
+
+/// Shared recognition and held-plane routing. The platform owns event timing,
+/// focus and injection, while this state owns all captured thumb releases.
+pub(crate) struct Typing {
+    engine: Engine<Cell>,
+    timing: Timing,
+    base: Option<Layout<Cell>>,
+    thumbs: Vec<Thumb>,
+    held: Vec<HeldThumb>,
+    prefix_down: Option<usize>,
+    prefix_table: Option<usize>,
+    captured: BTreeSet<Key>,
+    repeat_assigned: bool,
+    repeat_unassigned: bool,
+    character_keys: BTreeSet<Key>,
+}
+
+impl Typing {
+    pub fn new(planes: Planes, context: Context) -> Self {
+        Self {
+            engine: Engine::new(planes.base, planes.timing, context),
+            timing: planes.timing,
+            base: None,
+            thumbs: planes.thumbs,
+            held: Vec::new(),
+            prefix_down: None,
+            prefix_table: None,
+            captured: BTreeSet::new(),
+            repeat_assigned: planes.repeat_assigned,
+            repeat_unassigned: planes.repeat_unassigned,
+            character_keys: planes.character_keys,
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<Time> {
+        self.engine.next_deadline()
+    }
+
+    pub fn replace(&mut self, planes: Planes) {
+        self.clear_prefix();
+        self.engine.replace_layout(planes.base, planes.timing);
+        self.timing = planes.timing;
+        self.base = None;
+        self.thumbs = planes.thumbs;
+        self.held.clear();
+        self.repeat_assigned = planes.repeat_assigned;
+        self.repeat_unassigned = planes.repeat_unassigned;
+        self.character_keys = planes.character_keys;
+    }
+
+    pub fn cancel_layers(&mut self) {
+        self.clear_prefix();
+        if let Some(last) = self.held.last() {
+            self.switch(Some(last.slot), None);
+            self.held.clear();
+        }
+    }
+
+    fn clear_prefix(&mut self) {
+        self.prefix_down = None;
+        if let Some(slot) = self.prefix_table.take() {
+            self.thumbs[slot].plane = self.engine.take_one_shot();
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn reset_physical_state(&mut self) {
+        self.cancel_layers();
+        self.engine.reset_physical_state();
+        self.captured.clear();
+    }
+
+    pub fn suppress_unassigned_repeat(&self, input: Input, context: Context) -> bool {
+        context.enabled
+            && !self.repeat_unassigned
+            && matches!(input, Input::Repeat(key) if self.character_keys.contains(&key))
+    }
+
+    pub fn step(
+        &mut self,
+        at: Time,
+        context: Context,
+        input: Input,
+        mut output: impl FnMut(&[KeyStroke]),
+    ) -> bool {
+        if let Input::Down(key) = input {
+            if self.captured.contains(&key) {
+                return true;
+            }
+            self.prefix_down = None;
+            if context.enabled
+                && let Some(slot) = self.thumbs.iter().position(|thumb| thumb.key == key)
+            {
+                self.captured.insert(key);
+                if self.thumbs[slot].mode == ThumbMode::Prefix {
+                    self.held.iter_mut().for_each(|thumb| thumb.used = true);
+                    if self.held.is_empty() {
+                        self.prefix_down = Some(slot);
+                    }
+                    return true;
+                }
+                self.recognize(at, context, Input::Boundary, &mut output);
+                self.clear_prefix();
+                let previous = self.held.last().map(|thumb| thumb.slot);
+                self.held.iter_mut().for_each(|thumb| thumb.used = true);
+                self.switch(previous, Some(slot));
+                self.held.push(HeldThumb {
+                    slot,
+                    used: previous.is_some(),
+                    repeated: false,
+                });
+                return true;
+            }
+            self.held.iter_mut().for_each(|thumb| thumb.used = true);
+        }
+        if let Input::Repeat(key) = input
+            && self.captured.contains(&key)
+        {
+            if let Some(held) = self.held.last_mut()
+                && let thumb = &self.thumbs[held.slot]
+                && thumb.key == key
+                && thumb.repeat
+                && !held.used
+            {
+                held.repeated = true;
+                emit_tap(thumb.tap, &mut output);
+            }
+            return true;
+        }
+        if let Input::Up(key) = input
+            && self.captured.remove(&key)
+        {
+            if let Some(slot) = self
+                .prefix_down
+                .filter(|&slot| self.thumbs[slot].key == key)
+            {
+                self.recognize(at, context, Input::Boundary, &mut output);
+                self.clear_prefix();
+                if let Some(plane) = self.thumbs[slot].plane.take() {
+                    self.engine.arm_one_shot(plane);
+                    self.prefix_table = Some(slot);
+                }
+                return true;
+            }
+            if let Some(index) = self
+                .held
+                .iter()
+                .position(|held| self.thumbs[held.slot].key == key)
+            {
+                let held = self.held.remove(index);
+                if index == self.held.len() {
+                    self.recognize(at, context, Input::Boundary, &mut output);
+                    self.switch(
+                        Some(held.slot),
+                        self.held.last().map(|previous| previous.slot),
+                    );
+                }
+                if !held.used && !held.repeated {
+                    emit_tap(self.thumbs[held.slot].tap, &mut output);
+                }
+            }
+            return true;
+        }
+        self.recognize(at, context, input, &mut output)
+            || self.suppress_unassigned_repeat(input, context)
+    }
+
+    fn switch(&mut self, from: Option<usize>, to: Option<usize>) {
+        let plane = to.map_or(&mut self.base, |slot| &mut self.thumbs[slot].plane);
+        let layout = plane
+            .take()
+            .expect("inactive plane must have its compiled table");
+        let outgoing = self.engine.swap_layout(layout, self.timing);
+        *from.map_or(&mut self.base, |slot| &mut self.thumbs[slot].plane) = Some(outgoing);
+    }
+
+    fn recognize(
+        &mut self,
+        at: Time,
+        context: Context,
+        input: Input,
+        output: &mut impl FnMut(&[KeyStroke]),
+    ) -> bool {
+        let step = self
+            .engine
+            .step(at, context, input)
+            .expect("monotonic input clock");
+        for decision in step.decisions {
+            let definition = self.engine.definition(decision.definition);
+            if (!decision.repeat || self.repeat_assigned || definition.repeat_on_hold)
+                && let Cell::Sequence(strokes) = &definition.action
+            {
+                output(strokes);
+            }
+        }
+        step.intercept
+    }
+}
+
+fn emit_tap(key: Option<Key>, output: &mut impl FnMut(&[KeyStroke])) {
+    if let Some(Key(value)) = key {
+        output(&[KeyStroke {
+            key: KeySpec::Scancode(value & 0x7fff, value & 0x8000 != 0),
+            mods: Modifiers::default(),
+        }]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::Snapshot;
+    use kikyo_core::legacy::physical_key;
+
+    const ACTIVE: Context = Context {
+        generation: 0,
+        enabled: true,
+    };
+    const SPACE: Key = physical_key(0x39, false);
+    const CONVERT: Key = physical_key(0x79, false);
+    const ONE: Key = physical_key(0x02, false);
+    const TWO: Key = physical_key(0x03, false);
+    const RETURN: Key = physical_key(0x1c, false);
+    const TABLE: &str =
+        "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n[ローマ字右親指シフト]\nc\n";
+    const LEFT: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=held\n;@kikyo2 thumb.left.tap=native\n;@kikyo2 thumb.left.repeat=true\n";
+    const RIGHT: &str = ";@kikyo2 thumb.right.key=henkan\n;@kikyo2 thumb.right.mode=held\n";
+
+    fn compile(options: &str) -> Result<Planes, String> {
+        Snapshot::File {
+            path: "test.kky".into(),
+            bytes: format!("{TABLE};@kikyo2 version=1\n{options}").into_bytes(),
+        }
+        .compile()
+    }
+
+    fn send(typing: &mut Typing, context: Context, at: Time, input: Input) -> (bool, Vec<KeySpec>) {
+        let mut output = Vec::new();
+        let intercept = typing.step(at, context, input, |strokes| {
+            output.extend(strokes.iter().map(|stroke| stroke.key.clone()));
+        });
+        (intercept, output)
+    }
+
+    #[test]
+    fn held_thumb_planes_select_latest_and_return_to_previous() {
+        let mut typing = Typing::new(compile(&format!("{LEFT}{RIGHT}")).unwrap(), ACTIVE);
+        let keys = [
+            (0, Input::Down(SPACE), None),
+            (100_000, Input::Down(ONE), Some('b')),
+            (110_000, Input::Up(ONE), None),
+            (120_000, Input::Down(CONVERT), None),
+            (130_000, Input::Down(ONE), Some('c')),
+            (140_000, Input::Up(ONE), None),
+            (150_000, Input::Up(CONVERT), None),
+            (160_000, Input::Down(ONE), Some('b')),
+            (170_000, Input::Up(ONE), None),
+            (180_000, Input::Up(SPACE), None),
+            (190_000, Input::Down(ONE), Some('a')),
+        ];
+        for (at, event, expected) in keys {
+            let (intercept, output) = send(&mut typing, ACTIVE, at, event);
+            assert!(intercept);
+            assert_eq!(
+                output,
+                expected.map(KeySpec::Char).into_iter().collect::<Vec<_>>()
+            );
+        }
+    }
+
+    #[test]
+    fn thumb_tap_repeat_and_release_across_profile_switch() {
+        let mut typing = Typing::new(compile(LEFT).unwrap(), ACTIVE);
+        let tap = vec![KeySpec::Scancode(0x39, false)];
+        assert_eq!(
+            send(&mut typing, ACTIVE, 0, Input::Down(SPACE)),
+            (true, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 1, Input::Up(SPACE)),
+            (true, tap.clone())
+        );
+        send(&mut typing, ACTIVE, 2, Input::Down(SPACE));
+        assert_eq!(
+            send(&mut typing, ACTIVE, 500_000, Input::Repeat(SPACE)),
+            (true, tap)
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 501_000, Input::Up(SPACE)),
+            (true, vec![])
+        );
+
+        send(&mut typing, ACTIVE, 502_000, Input::Down(SPACE));
+        typing.replace(compile("").unwrap());
+        let next = Context {
+            generation: 1,
+            ..ACTIVE
+        };
+        assert_eq!(
+            send(&mut typing, next, 503_000, Input::Repeat(SPACE)),
+            (true, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, next, 504_000, Input::Up(SPACE)),
+            (true, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, next, 505_000, Input::Down(SPACE)),
+            (false, vec![])
+        );
+    }
+
+    #[test]
+    fn repeat_policy_preserves_original_down_and_up_and_ignores_noncharacters() {
+        let disabled = ";@kikyo2 character.repeat_assigned=false\n;@kikyo2 character.repeat_unassigned=false\n";
+        let mut typing = Typing::new(compile(disabled).unwrap(), ACTIVE);
+        assert_eq!(
+            send(&mut typing, ACTIVE, 0, Input::Down(ONE)),
+            (true, vec![KeySpec::Char('a')])
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 1, Input::Repeat(ONE)),
+            (true, vec![])
+        );
+        assert_eq!(send(&mut typing, ACTIVE, 2, Input::Up(ONE)), (true, vec![]));
+        assert_eq!(
+            send(&mut typing, ACTIVE, 3, Input::Down(TWO)),
+            (false, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 4, Input::Repeat(TWO)),
+            (true, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 5, Input::Up(TWO)),
+            (false, vec![])
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 6, Input::Repeat(RETURN)),
+            (false, vec![])
+        );
+        typing.replace(compile("").unwrap());
+        let next = Context {
+            generation: 1,
+            ..ACTIVE
+        };
+        send(&mut typing, next, 7, Input::Down(ONE));
+        assert_eq!(
+            send(&mut typing, next, 8, Input::Repeat(ONE)),
+            (true, vec![KeySpec::Char('a')])
+        );
+        assert_eq!(
+            send(&mut typing, next, 9, Input::Repeat(TWO)),
+            (false, vec![])
+        );
+    }
+
+    #[test]
+    fn thumb_settings_validate_modes_and_targets() {
+        for (options, fragment) in [
+            (
+                LEFT.replace("mode=held", "mode=unknown"),
+                "held, prefix or chord",
+            ),
+            (LEFT.replace("mode=held", "mode=prefix"), "does not support"),
+            (
+                LEFT.replace("key=space", "key=missing"),
+                "unsupported thumb key",
+            ),
+            (LEFT.replace("tap=native", "tap=none"), "requires a tap"),
+            (
+                format!("{LEFT}{}", RIGHT.replace("key=henkan", "key=space")),
+                "already uses",
+            ),
+            (LEFT.replace("thumb.left", "thumb.ext1"), "拡張親指シフト1"),
+        ] {
+            assert!(
+                matches!(compile(&options), Err(error) if error.contains(fragment) && error.starts_with("test.kky: "))
+            );
+        }
+        assert!(
+            compile(";@kikyo2 thumb.left.key=none")
+                .unwrap()
+                .thumbs
+                .is_empty()
+        );
+    }
+
+    const PREFIX: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=prefix\n";
+
+    #[test]
+    fn prefix_skips_unassigned_key_and_consumes_only_one_match() {
+        let mut typing = Typing::new(compile(PREFIX).unwrap(), ACTIVE);
+        let mut event = |time, input| send(&mut typing, ACTIVE, time, input);
+        assert_eq!(event(0, Input::Down(SPACE)), (true, vec![]));
+        assert_eq!(event(1, Input::Repeat(SPACE)), (true, vec![]));
+        assert_eq!(event(2, Input::Up(SPACE)), (true, vec![]));
+        assert_eq!(event(3, Input::Down(TWO)), (false, vec![]));
+        assert_eq!(event(4, Input::Up(TWO)), (false, vec![]));
+        assert_eq!(event(5, Input::Down(ONE)), (true, vec![KeySpec::Char('b')]));
+        assert_eq!(event(6, Input::Repeat(ONE)), (true, vec![]));
+        assert_eq!(event(7, Input::Up(ONE)), (true, vec![]));
+        assert_eq!(event(8, Input::Down(ONE)), (true, vec![KeySpec::Char('a')]));
+    }
+
+    #[test]
+    fn prefix_can_commit_a_chord_or_explicit_suppression() {
+        let table = "[ローマ字シフト無し]\na,b,c,d\n[ローマ字左親指シフト]\nx,,\"\"\n<1>\n,y\n";
+        let snapshot = Snapshot::File {
+            path: "prefix.kky".into(),
+            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}").into_bytes(),
+        };
+        let three = physical_key(0x04, false);
+        let four = physical_key(0x05, false);
+        let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
+        for (ms, input, result) in [
+            (0, Input::Down(SPACE), (true, vec![])),
+            (1, Input::Up(SPACE), (true, vec![])),
+            (2, Input::Down(four), (true, vec![KeySpec::Char('d')])),
+            (3, Input::Up(four), (true, vec![])),
+            (4, Input::Down(ONE), (true, vec![])),
+            (5, Input::Down(TWO), (true, vec![])),
+            (10, Input::Clock, (false, vec![KeySpec::Char('y')])),
+            (11, Input::Up(ONE), (true, vec![])),
+            (12, Input::Up(TWO), (true, vec![])),
+            (13, Input::Down(SPACE), (true, vec![])),
+            (14, Input::Up(SPACE), (true, vec![])),
+            (15, Input::Down(three), (true, vec![])),
+            (16, Input::Up(three), (true, vec![])),
+            (17, Input::Down(three), (true, vec![KeySpec::Char('c')])),
+        ] {
+            assert_eq!(
+                send(&mut typing, ACTIVE, ms * 1000, input),
+                result,
+                "at {ms} ms"
+            );
+        }
+    }
+
+    #[test]
+    fn focus_and_profile_switch_cancel_prefix_and_its_pending_tap() {
+        let mut typing = Typing::new(compile(PREFIX).unwrap(), ACTIVE);
+        send(&mut typing, ACTIVE, 0, Input::Down(SPACE));
+        typing.cancel_layers();
+        let next = Context {
+            generation: 1,
+            ..ACTIVE
+        };
+        assert_eq!(send(&mut typing, next, 1, Input::Up(SPACE)), (true, vec![]));
+        assert_eq!(
+            send(&mut typing, next, 2, Input::Down(ONE)),
+            (true, vec![KeySpec::Char('a')])
+        );
+        send(&mut typing, next, 3, Input::Up(ONE));
+        send(&mut typing, next, 4, Input::Down(SPACE));
+        send(&mut typing, next, 5, Input::Up(SPACE));
+        typing.replace(compile(PREFIX).unwrap());
+        let next = Context {
+            generation: 2,
+            ..ACTIVE
+        };
+        assert_eq!(
+            send(&mut typing, next, 6, Input::Down(ONE)),
+            (true, vec![KeySpec::Char('a')])
+        );
+    }
+
+    #[test]
+    fn prefix_is_not_reused_when_two_presses_resolve_in_one_step() {
+        let table = "[ローマ字シフト無し]\na,b,c\n[ローマ字左親指シフト]\nx,z\n<1>\n,,y\n";
+        let snapshot = Snapshot::File {
+            path: "prefix.kky".into(),
+            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}").into_bytes(),
+        };
+        let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
+        send(&mut typing, ACTIVE, 0, Input::Down(SPACE));
+        send(&mut typing, ACTIVE, 1_000, Input::Up(SPACE));
+        assert!(
+            send(&mut typing, ACTIVE, 2_000, Input::Down(ONE))
+                .1
+                .is_empty()
+        );
+        assert!(
+            send(&mut typing, ACTIVE, 3_000, Input::Down(TWO))
+                .1
+                .is_empty()
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 4_000, Input::Up(ONE)).1,
+            vec![KeySpec::Char('x'), KeySpec::Char('b')],
+        );
+    }
+
+    const CHORD: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native\n";
+
+    #[test]
+    fn timed_thumb_uses_the_common_inclusive_window_and_is_consumed_once() {
+        let mut typing = Typing::new(compile(CHORD).unwrap(), ACTIVE);
+        for (time, input, expected) in [
+            (0, Input::Down(SPACE), vec![]),
+            (25_000, Input::Down(ONE), vec![]),
+            (30_000, Input::Clock, vec![KeySpec::Char('b')]),
+            (31_000, Input::Up(ONE), vec![]),
+            (35_000, Input::Down(ONE), vec![]),
+            (40_000, Input::Up(ONE), vec![KeySpec::Char('a')]),
+            (41_000, Input::Up(SPACE), vec![]),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, time, input).1, expected);
+        }
+    }
+
+    #[test]
+    fn timed_thumb_tap_waits_for_release_without_blocking_later_letters() {
+        let mut typing = Typing::new(compile(CHORD).unwrap(), ACTIVE);
+        for (time, input, expected) in [
+            (0, Input::Down(SPACE), vec![]),
+            (26_000, Input::Down(ONE), vec![]),
+            (27_000, Input::Up(ONE), vec![KeySpec::Char('a')]),
+            (50_000, Input::Repeat(SPACE), vec![]),
+            (
+                51_000,
+                Input::Up(SPACE),
+                vec![KeySpec::Scancode(0x39, false)],
+            ),
+            (60_000, Input::Down(SPACE), vec![]),
+            (
+                61_000,
+                Input::Up(SPACE),
+                vec![KeySpec::Scancode(0x39, false)],
+            ),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, time, input), (true, expected));
+        }
+    }
+
+    #[test]
+    fn timed_thumb_uses_the_selected_ratio_and_drops_tap_on_profile_change() {
+        let ratio = ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n";
+        let mut typing = Typing::new(compile(&format!("{CHORD}{ratio}")).unwrap(), ACTIVE);
+        for (time, input, expected) in [
+            (0, Input::Down(ONE), vec![]),
+            (15_000, Input::Down(SPACE), vec![]),
+            (30_000, Input::Up(ONE), vec![]),
+            (45_000, Input::Up(SPACE), vec![KeySpec::Char('b')]),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, time, input).1, expected);
+        }
+        send(&mut typing, ACTIVE, 60_000, Input::Down(SPACE));
+        typing.replace(compile("").unwrap());
+        let next = Context {
+            generation: 1,
+            ..ACTIVE
+        };
+        assert_eq!(
+            send(&mut typing, next, 61_000, Input::Up(SPACE)),
+            (true, vec![])
+        );
+    }
+
+    #[test]
+    fn virtual_thumb_aliases_use_the_existing_held_and_prefix_paths() {
+        let table = "[機能キー]\nF1,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n";
+        let settings = ";@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n";
+        let f1 = physical_key(0x3b, false);
+        for (mode, trigger_mode) in [("held", false), ("prefix", true), ("chord", false)] {
+            let snapshot = Snapshot::File {
+                path: "extended.kky".into(),
+                bytes: format!("{table}{settings};@kikyo2 thumb.ext1.mode={mode}").into_bytes(),
+            };
+            let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
+            assert!(send(&mut typing, ACTIVE, 0, Input::Down(f1)).0);
+            if trigger_mode {
+                assert_eq!(
+                    send(&mut typing, ACTIVE, 1_000, Input::Up(f1)),
+                    (true, vec![])
+                );
+            }
+            let (_, mut output) = send(&mut typing, ACTIVE, 2_000, Input::Down(ONE));
+            output.extend(send(&mut typing, ACTIVE, 7_000, Input::Clock).1);
+            assert_eq!(output, vec![KeySpec::Char('b')], "{mode}");
+        }
+        let invalid = Snapshot::File {
+            path: "extended.kky".into(),
+            bytes: format!(
+                "{table}{settings};@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=native"
+            )
+            .into_bytes(),
+        };
+        assert!(matches!(invalid.compile(), Err(error) if error.contains("cannot use tap=native")));
+    }
+
+    const THUMB_REPEAT: &str =
+        ";@kikyo2 thumb.left.repeat=true\n;@kikyo2 character.repeat_assigned=false\n";
+
+    #[test]
+    fn timed_thumb_repeats_without_extra_release_output_in_all_timing_modes() {
+        for timing in [
+            "",
+            ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n",
+            ";@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=50\n",
+        ] {
+            let planes = compile(&format!("{CHORD}{THUMB_REPEAT}{timing}")).unwrap();
+            let mut typing = Typing::new(planes, ACTIVE);
+            let tap = vec![KeySpec::Scancode(0x39, false)];
+            for (at, input, expected) in [
+                (0, Input::Down(SPACE), vec![]),
+                (500_000, Input::Repeat(SPACE), tap.clone()),
+                (530_000, Input::Repeat(SPACE), tap.clone()),
+                (540_000, Input::Up(SPACE), vec![]),
+                (550_000, Input::Down(SPACE), vec![]),
+                (551_000, Input::Up(SPACE), tap),
+            ] {
+                assert_eq!(send(&mut typing, ACTIVE, at, input), (true, expected));
+            }
+        }
+    }
+
+    #[test]
+    fn timed_thumb_repeat_preserves_a_chord_waiting_for_release() {
+        let ratio = ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n";
+        let mut typing = Typing::new(
+            compile(&format!("{CHORD}{THUMB_REPEAT}{ratio}")).unwrap(),
+            ACTIVE,
+        );
+        for (at, input, expected) in [
+            (0, Input::Down(SPACE), vec![]),
+            (1_000, Input::Down(ONE), vec![]),
+            (500_000, Input::Repeat(SPACE), vec![]),
+            (501_000, Input::Up(ONE), vec![KeySpec::Char('b')]),
+            (530_000, Input::Repeat(SPACE), vec![]),
+            (540_000, Input::Up(SPACE), vec![]),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, at, input), (true, expected));
+        }
+    }
+
+    #[test]
+    fn expired_timed_thumb_waits_for_other_pending_output_before_repeating() {
+        let mut typing = Typing::new(compile(&format!("{CHORD}{THUMB_REPEAT}")).unwrap(), ACTIVE);
+        for (at, input, expected) in [
+            (0, Input::Down(SPACE), vec![]),
+            (490_000, Input::Down(ONE), vec![]),
+            (500_000, Input::Repeat(SPACE), vec![]),
+            (510_000, Input::Up(ONE), vec![KeySpec::Char('a')]),
+            (
+                530_000,
+                Input::Repeat(SPACE),
+                vec![KeySpec::Scancode(0x39, false)],
+            ),
+            (540_000, Input::Up(SPACE), vec![]),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, at, input), (true, expected));
+        }
+    }
+}

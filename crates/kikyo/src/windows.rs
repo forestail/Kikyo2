@@ -250,6 +250,7 @@ enum Output {
 }
 
 struct Runtime {
+    has_layout: bool,
     start: Instant,
     typing: Typing,
     context: Context,
@@ -273,6 +274,7 @@ impl Runtime {
         };
         Self {
             start: Instant::now(),
+            has_layout: planes.active,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: BTreeSet::new(),
             typing: Typing::new(planes, context),
@@ -309,7 +311,7 @@ impl Runtime {
         };
         let allowed =
             self.settings.exclusions.is_empty() || (sample.focus == focus && sample.allowed);
-        let enabled = self.settings.enabled
+        let enabled = self.has_layout && self.settings.enabled
             && focus.control != 0
             // Some IMEs report native input without the ROMAN bit even in romaji mode.
             // The selected definition determines the output style.
@@ -345,6 +347,7 @@ impl Runtime {
 
     fn replace(&mut self, planes: Planes) {
         self.out.clear();
+        self.has_layout = planes.active;
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
         self.context.generation = self.context.generation.wrapping_add(1);
         self.typing.replace(planes);
@@ -705,11 +708,8 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    let initial = crate::profile::LiveSnapshot {
-        layout: config.selection.read(path.as_deref())?,
-        ime: config.ime,
-    };
-    let planes = initial.layout.compile()?;
+    let (initial, planes, needs_settings) =
+        crate::profile::LiveSnapshot::initial(&config.selection, path.as_deref(), config.ime);
     let method = config.ime;
     let has_exclusions = !config.exclusions.is_empty();
     let monitor_needed = path.is_some() || method != LiveIme::Always || has_exclusions;
@@ -750,6 +750,8 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         );
         if let Err(error) = &tray {
             eprintln!("Kikyo2: could not create the notification area window: {error}");
+        } else if needs_settings {
+            crate::windows_tray::activate();
         }
         let hook = SetWindowsHookExW(
             WH_KEYBOARD_LL,
@@ -1024,7 +1026,12 @@ mod tests {
     }
 
     fn test_runtime(settings: Settings) -> Runtime {
-        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        let selection = if settings.selection.has_layout() {
+            settings.selection.clone()
+        } else {
+            Selection::settings("profile=shingeta").unwrap().0
+        };
+        let planes = selection.read(None).unwrap().compile().unwrap();
         Runtime::new(settings, ForegroundState::default(), planes)
     }
 
@@ -1341,6 +1348,28 @@ mod tests {
         path: PathBuf,
         before_group: usize,
         text: String,
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_passes_keys_through_after_removing_last_layout() {
+        let initial = "ime=always\nprofile=shingeta\n";
+        let settings = TempInput::new("ini", initial);
+        check_native_edit_with_reload(
+            initial,
+            "noa",
+            &[
+                (45, &[(0x1e, false)]),
+                (60, &[(0x1e, true)]),
+                (45, &[(0x1e, false)]),
+                (60, &[(0x1e, true)]),
+            ],
+            Some(Reload {
+                path: settings.0.clone(),
+                before_group: 2,
+                text: "ime=always\n".to_owned(),
+            }),
+        );
     }
 
     #[test]

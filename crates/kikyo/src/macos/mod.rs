@@ -226,6 +226,7 @@ enum Output {
 }
 
 struct Runtime {
+    has_layout: bool,
     start: Instant,
     settings: Settings,
     typing: Typing,
@@ -252,6 +253,7 @@ impl Runtime {
             enabled: false,
         };
         Self {
+            has_layout: planes.active,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: 0,
             start: Instant::now(),
@@ -278,7 +280,11 @@ impl Runtime {
 
     fn update(&mut self, focus: Option<(i32, u64)>, source: Option<String>) {
         let source_allowed = self.settings.always || source.as_deref().is_some_and(japanese_source);
-        let enabled = self.settings.enabled && focus.is_some() && !self.shortcut && source_allowed;
+        let enabled = self.has_layout
+            && self.settings.enabled
+            && focus.is_some()
+            && !self.shortcut
+            && source_allowed;
         if self.focus != focus || self.source != source || self.context.enabled != enabled {
             self.focus = focus;
             self.source = source;
@@ -295,6 +301,7 @@ impl Runtime {
 
     fn replace(&mut self, planes: Planes) {
         self.out.clear();
+        self.has_layout = planes.active;
         self.context.generation = self.context.generation.wrapping_add(1);
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
         self.typing.replace(planes);
@@ -623,48 +630,48 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         Err(error) => return Err(error.into()),
     };
-    if !unsafe {
+    let permissions = unsafe {
         AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
-    } {
-        return Err("grant Accessibility and Input Monitoring permissions in System Settings, then restart; use --request-permissions to request access".into());
-    }
-    let initial = crate::profile::LiveSnapshot {
-        layout: config.selection.read(path.as_deref())?,
-        ime: if config.always {
-            LiveIme::Always
-        } else {
-            LiveIme::Auto
-        },
     };
-    let mut state = Box::new(Runtime::new(config, initial.layout.compile()?));
+    let ime = if config.always {
+        LiveIme::Always
+    } else {
+        LiveIme::Auto
+    };
+    let (initial, planes, needs_settings) =
+        crate::profile::LiveSnapshot::initial(&config.selection, path.as_deref(), ime);
+    let mut state = Box::new(Runtime::new(config, planes));
     let path = path.ok_or("missing settings path")?;
     state.typing.start_statistics(&path);
     let tray = tray::Tray::start(&path, state.settings.enabled)?;
+    if needs_settings {
+        tray.open_settings();
+    }
     let updates = Updates::watch(path, initial, parse_live, || {});
-    let tap = unsafe {
-        Owned::new(CGEventTapCreate(
-            ANNOTATED_SESSION,
-            0,
-            0,
-            (1 << KEY_DOWN)
-                | (1 << KEY_UP)
-                | (1 << FLAGS_CHANGED)
-                | (1 << LEFT_MOUSE_DOWN)
-                | (1 << RIGHT_MOUSE_DOWN),
-            event_tap,
-            (&mut *state as *mut Runtime).cast(),
-        ))
-    }
-    .ok_or("could not create the macOS keyboard Event Tap")?;
-    state.tap = tap.as_ptr();
-    let source = unsafe {
-        Owned::new(CFMachPortCreateRunLoopSource(
-            ptr::null_mut(),
-            tap.as_ptr(),
-            0,
-        ))
-    }
-    .ok_or("could not attach the macOS Event Tap to the run loop")?;
+    let tap = if permissions {
+        Some(
+            unsafe {
+                Owned::new(CGEventTapCreate(
+                    ANNOTATED_SESSION,
+                    0,
+                    0,
+                    (1 << KEY_DOWN)
+                        | (1 << KEY_UP)
+                        | (1 << FLAGS_CHANGED)
+                        | (1 << LEFT_MOUSE_DOWN)
+                        | (1 << RIGHT_MOUSE_DOWN),
+                    event_tap,
+                    (&mut *state as *mut Runtime).cast(),
+                ))
+            }
+            .ok_or("could not create the macOS keyboard Event Tap")?,
+        )
+    } else {
+        eprintln!(
+            "Kikyo2: grant Accessibility and Input Monitoring permissions in System Settings, then restart; use --request-permissions to request access"
+        );
+        None
+    };
     let shared = SharedSample::default();
     let stop = Arc::new(AtomicBool::new(false));
     let title_needed = !state.settings.titles.is_empty()
@@ -680,10 +687,24 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     };
     let loop_ref = unsafe { CFRunLoopGetCurrent() };
     let mode = unsafe { kCFRunLoopDefaultMode };
-    unsafe {
-        CFRunLoopAddSource(loop_ref, source.as_ptr(), mode);
-        CGEventTapEnable(tap.as_ptr(), true);
-    }
+    let source = if let Some(tap) = &tap {
+        state.tap = tap.as_ptr();
+        let source = unsafe {
+            Owned::new(CFMachPortCreateRunLoopSource(
+                ptr::null_mut(),
+                tap.as_ptr(),
+                0,
+            ))
+        }
+        .ok_or("could not attach the macOS Event Tap to the run loop")?;
+        unsafe {
+            CFRunLoopAddSource(loop_ref, source.as_ptr(), mode);
+            CGEventTapEnable(tap.as_ptr(), true);
+        }
+        Some(source)
+    } else {
+        None
+    };
     eprintln!("Kikyo2 running. Ctrl+C to stop.");
     let mut sample = None;
     let mut source_id = input_source();
@@ -748,17 +769,23 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Duration::from_micros(deadline.saturating_sub(state.now())).min(PROBE_INTERVAL)
             });
         // A nonzero wait lets the run loop deliver new events at an exact deadline.
-        if matches!(
-            unsafe { CFRunLoopRunInMode(mode, wait.as_secs_f64().max(0.000_001), 1) },
-            1 | 2
-        ) {
-            break;
+        if source.is_some() {
+            if matches!(
+                unsafe { CFRunLoopRunInMode(mode, wait.as_secs_f64().max(0.000_001), 1) },
+                1 | 2
+            ) {
+                break;
+            }
+        } else {
+            thread::sleep(wait);
         }
     }
-    unsafe {
-        CGEventTapEnable(tap.as_ptr(), false);
-        CFMachPortInvalidate(tap.as_ptr());
-        CFRunLoopRemoveSource(loop_ref, source.as_ptr(), mode);
+    if let (Some(tap), Some(source)) = (&tap, &source) {
+        unsafe {
+            CGEventTapEnable(tap.as_ptr(), false);
+            CFMachPortInvalidate(tap.as_ptr());
+            CFRunLoopRemoveSource(loop_ref, source.as_ptr(), mode);
+        }
     }
     stop.store(true, Relaxed);
     let _ = monitor.join();
@@ -782,7 +809,7 @@ mod tests {
 
     #[test]
     fn option_thumb_preserves_other_option_and_drains_release_after_reload() {
-        let settings = Settings::parse("ime=always").unwrap();
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
         let planes = crate::profile::Snapshot::File {
             path: "extended.kky".into(),
             bytes: concat!(
@@ -816,7 +843,7 @@ mod tests {
 
     #[test]
     fn switching_event_target_cancels_pending_press_and_drains_release() {
-        let settings = Settings::parse("ime=always").unwrap();
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
         let planes = settings.selection.read(None).unwrap().compile().unwrap();
         let mut state = Runtime::new(settings, planes);
         state.update(Some((10, 1)), None);

@@ -14,7 +14,9 @@ macOS では `Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions` をター�
 
 設定画面は Windows で WebView2 Runtime、macOS で WKWebView を使用する。Windows のアイコン埋め込みには Windows SDK のリソースコンパイラを使用する。配布物には設定画面とアイコンを内蔵する。
 
-定義ファイルは Windows では実行ファイル横の `layout`、macOS では `Kikyo2.app/Contents/Resources/layout` に収める。初回起動時に見本をユーザー設定フォルダーの `layouts` にコピーする。利用者が編集済みのファイルは再配布時もそのまま使う。
+定義ファイルの見本は Windows では実行ファイル横の `layout`、macOS では `Kikyo2.app/Contents/Resources/layout` に収める。
+
+設定画面の「配列定義ファイルを選ぶ」から、配布物の `layout` にあるファイルを選んで登録する。登録は選んだファイルを参照する。 [初回起動と配列の登録](PLATFORM-INPUT.md#初回起動と配列の登録)
 
 ## Windows インストーラー
 

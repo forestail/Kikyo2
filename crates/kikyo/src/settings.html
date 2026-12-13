@@ -1722,7 +1722,8 @@
     const layoutNameIn = (src, id) =>
       getIn(src, "display-name", id) ||
       filename(getIn(src, "layout", id)) ||
-      profiles[getIn(src, "profile", id) || "shingeta"];
+      profiles[getIn(src, "profile", id)] ||
+      "配列未登録";
 
     function labelForIn(src, id, ids = []) {
       const name = layoutNameIn(src, id);
@@ -1758,7 +1759,8 @@
       let id = get("active-layout");
       if (!id) {
         const file = get("layout");
-        const profile = get("profile") || "shingeta";
+        const profile = get("profile");
+        if (!file && !profile) return "";
         put("layout", "");
         put("profile", "");
         id = "default";
@@ -1915,7 +1917,10 @@
       report = r.report;
       reportSelection = selectionKey();
       const current = report.definition;
-      if (
+      if (!current) {
+        tableBase = undefined;
+        tableDraft = "";
+      } else if (
         !tableBase ||
         tableBase.path !== report.layout.path ||
         r.definitionSaved ||
@@ -2179,7 +2184,7 @@
         { class: "card-subtitle" },
         "配列を切り替えると、その配列に紐づく同時打鍵・シフト設定も自動で切り替わります。",
       );
-      if (report && !report.definitionError) {
+      if (report?.definition && !report.definitionError) {
         makeBadge(
           head,
           report.layout.input === "kana" ? "かな入力向け" : "ローマ字入力向け",
@@ -2188,6 +2193,15 @@
       }
 
       const body = el(card, "div", { class: "card-body" });
+      if (!id && !get("layout") && !get("profile")) {
+        el(body, "p", {}, "配列が登録されていません。定義ファイルを選び、保存して適用してください。");
+        const actions = el(body, "div", { class: "setting-control" });
+        el(actions, "button", { class: "btn btn-sm" }, "配列定義ファイルを選ぶ…").onclick =
+          () => send("browse-add");
+        el(actions, "button", { class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
+          () => send("new-definition");
+        return;
+      }
       const choices = ids.length ? ids : [""];
       const { select: layoutSelect } = selectField(
         body,
@@ -2237,7 +2251,7 @@
       // Collapsible layout management
       const management = el(card, "details", {
         class: "details-box layout-management",
-        open: layoutManagementOpen,
+        open: layoutManagementOpen || Boolean(report?.definitionError),
       });
       el(management, "summary", {}, "選択中の配列を管理（差し替え・複製・削除）");
       const mgmtBody = el(management, "div", { class: "details-content" });
@@ -2285,7 +2299,7 @@
         check();
       };
 
-      if (ids.length > 1) {
+      {
         const removeRow = settingRow(
           mgmtBody,
           "配列一覧から削除",
@@ -2305,16 +2319,18 @@
             )
           )
             return;
-          const a = lines();
-          const [s, e] = bounds(id);
-          a.splice(s - 1, e - s + 1);
-          text =
-            (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
-            a.join(text.includes("\r\n") ? "\r\n" : "\n");
-          put(
-            "active-layout",
-            ids.find((v) => v !== id),
-          );
+          if (id) {
+            const a = lines();
+            const [s, e] = bounds(id);
+            a.splice(s - 1, e - s + 1);
+            text =
+              (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+              a.join(text.includes("\r\n") ? "\r\n" : "\n");
+            put("active-layout", ids.find((v) => v !== id) || "");
+          } else {
+            put("profile", "");
+            put("layout", "");
+          }
           draw();
           check();
         };
@@ -2460,7 +2476,7 @@
         "複数のキーを同時押しとして認識する判定方式と閾値を調整します。",
         labelFor(id, ids),
       );
-      if (!report || report.definitionError) {
+      if (!report?.definition || report.definitionError) {
         const empty = el(inner, "section", { class: "card" });
         el(
           empty,
@@ -2468,7 +2484,7 @@
           { class: "empty-state" },
           report?.definitionError
             ? "定義ファイルにエラーがあるため表示できません。"
-            : "配列設定を読み込んでいます…",
+            : report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
         );
         return;
       }
@@ -2550,7 +2566,7 @@
         "文字キーの連続シフト・キーリピートと、親指シフト各枠の動作を調整します。",
         labelFor(id, ids),
       );
-      if (!report || report.definitionError) {
+      if (!report?.definition || report.definitionError) {
         const empty = el(inner, "section", { class: "card" });
         el(
           empty,
@@ -2558,7 +2574,7 @@
           { class: "empty-state" },
           report?.definitionError
             ? "定義ファイルにエラーがあるため表示できません。"
-            : "配列設定を読み込んでいます…",
+            : report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
         );
         return;
       }

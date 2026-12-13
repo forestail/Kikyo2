@@ -16,6 +16,7 @@ const DEFAULT_TIMING: Timing = Timing::Overlap {
 };
 
 pub(crate) struct Planes {
+    pub active: bool,
     pub name: std::sync::Arc<str>,
     pub base: Layout<Cell>,
     pub thumbs: Vec<Thumb>,
@@ -55,6 +56,10 @@ struct Registration<'a> {
 }
 
 impl Selection {
+    pub(crate) fn has_layout(&self) -> bool {
+        self.file.is_some() || self.builtin.is_some()
+    }
+
     /// Common layout settings are separated from the platform's global fields.
     pub(crate) fn settings(text: &str) -> Result<(Self, Vec<Setting<'_>>), String> {
         let mut direct = Self::default();
@@ -231,7 +236,7 @@ impl Selection {
                 std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
             Snapshot::File { path, bytes }
         } else {
-            let profile = self.builtin.unwrap_or(Profile::Shingeta);
+            let profile = self.builtin.ok_or("配列が登録されていません")?;
             let filename = profile.filename();
             let local = config
                 .and_then(Path::parent)
@@ -640,6 +645,7 @@ impl Snapshot {
             }
         }
         Ok(Planes {
+            active: true,
             name: document
                 .name
                 .unwrap_or_else(|| {
@@ -742,23 +748,72 @@ type LiveSelector = fn(&str) -> Result<(Selection, LiveIme), Box<dyn std::error:
 
 #[derive(PartialEq)]
 pub(crate) struct LiveSnapshot {
-    pub layout: Snapshot,
-    pub ime: LiveIme,
+    layout: Option<Snapshot>,
+    ime: LiveIme,
 }
 impl LiveSnapshot {
-    fn read(config: &Path, text: &str, select: LiveSelector) -> Result<Self, String> {
-        let (selection, ime) =
-            select(text).map_err(|error| format!("{}: {error}", config.display()))?;
+    pub(crate) fn initial(
+        selection: &Selection,
+        config: Option<&Path>,
+        ime: LiveIme,
+    ) -> (Self, Planes, bool) {
+        let initial = Self::load(selection, config, ime).and_then(|snapshot| {
+            let planes = snapshot.compile()?.planes;
+            Ok((snapshot, planes))
+        });
+        let (snapshot, planes) = match initial {
+            Ok(initial) => initial,
+            Err(error) => {
+                eprintln!("Kikyo2: {error}");
+                (Self { layout: None, ime }, Planes::inactive())
+            }
+        };
+        let needs_settings = !planes.active;
+        (snapshot, planes, needs_settings)
+    }
+
+    fn load(selection: &Selection, config: Option<&Path>, ime: LiveIme) -> Result<Self, String> {
         Ok(Self {
-            layout: selection.read(Some(config))?,
+            layout: selection
+                .has_layout()
+                .then(|| selection.read(config))
+                .transpose()?,
             ime,
         })
     }
+
+    fn read(config: &Path, text: &str, select: LiveSelector) -> Result<Self, String> {
+        let (selection, ime) =
+            select(text).map_err(|error| format!("{}: {error}", config.display()))?;
+        Self::load(&selection, Some(config), ime)
+    }
     fn compile(&self) -> Result<LiveUpdate, String> {
         Ok(LiveUpdate {
-            planes: self.layout.compile()?,
+            planes: self
+                .layout
+                .as_ref()
+                .map(Snapshot::compile)
+                .transpose()?
+                .unwrap_or_else(Planes::inactive),
             ime: self.ime,
         })
+    }
+}
+
+impl Planes {
+    fn inactive() -> Self {
+        Self {
+            active: false,
+            name: "".into(),
+            base: Layout::new(Vec::new()).expect("empty layout"),
+            thumbs: Vec::new(),
+            timing: DEFAULT_TIMING,
+            repeat_assigned: false,
+            repeat_unassigned: true,
+            character_keys: Default::default(),
+            virtual_thumbs: Default::default(),
+            pinky_shifts: Vec::new(),
+        }
     }
 }
 pub(crate) struct LiveUpdate {
@@ -1123,7 +1178,7 @@ mod tests {
         let updates = Updates::watch(
             config.clone(),
             LiveSnapshot {
-                layout: initial,
+                layout: Some(initial),
                 ime: LiveIme::Auto,
             },
             |text| Ok((select(text)?, LiveIme::Auto)),
@@ -1143,6 +1198,9 @@ mod tests {
                 min_overlap: 5_000
             }
         );
+
+        std::fs::write(&config, "").unwrap();
+        assert!(!next().unwrap().active);
 
         let custom = files.0.join("custom.txt");
         std::fs::write(&custom, "Name: different\n0,0,0x1E,1\n").unwrap();

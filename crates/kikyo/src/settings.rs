@@ -12,14 +12,6 @@ use tao::{
     window::{Icon, WindowBuilder},
 };
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const DEFAULT: &str = "active-layout=shingeta\n\n[layout.shingeta]\nlayout=layouts/新下駄配列.kky\n\n[layout.kana]\nlayout=layouts/新下駄配列かな.kky\n\n[layout.horizontal]\nlayout=layouts/薙刀式配列v17ベスト版(JIS横書き).kky\n\n[layout.vertical]\nlayout=layouts/薙刀式配列v17ベスト版(JIS縦書き).kky\n";
-const SAMPLES: &[&str] = &[
-    "新下駄配列.kky",
-    "新下駄配列かな.kky",
-    "薙刀式配列v17ベスト版(JIS横書き).kky",
-    "薙刀式配列v17ベスト版(JIS縦書き).kky",
-];
-
 pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut file = fs::OpenOptions::new()
@@ -34,23 +26,6 @@ pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
-fn seed_samples(dir: &Path) -> Result<()> {
-    let layouts = dir.join("layouts");
-    fs::create_dir_all(&layouts)?;
-    for name in SAMPLES {
-        let target = layouts.join(name);
-        if !target.exists() {
-            let bytes = fs::read(crate::profile::distributed_layout(name)?)?;
-            match create_new(&target, &bytes) {
-                Ok(()) => (),
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
-                Err(e) => return Err(e.into()),
-            }
-        }
-    }
-    Ok(())
-}
-
 pub fn default_path() -> Result<PathBuf> {
     #[cfg(windows)]
     let dir =
@@ -60,20 +35,11 @@ pub fn default_path() -> Result<PathBuf> {
         .ok_or("home unavailable")?
         .join("Library/Application Support/Kikyo2");
     let path = dir.join("settings.ini");
-    match fs::read_to_string(&path) {
-        Ok(text) => {
-            if text.lines().any(|line| {
-                line.split_once('=')
-                    .is_some_and(|(key, _)| key.trim_start_matches('\u{feff}').trim() == "profile")
-            }) {
-                seed_samples(&dir)?;
-            }
-            return Ok(path);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => seed_samples(&dir)?,
-        Err(error) => return Err(error.into()),
+    if path.try_exists()? {
+        return Ok(path);
     }
-    match create_new(&path, DEFAULT.as_bytes()) {
+    fs::create_dir_all(dir)?;
+    match create_new(&path, b"") {
         Ok(()) => (),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
         Err(e) => return Err(e.into()),
@@ -154,12 +120,16 @@ impl Drop for Panel {
 pub fn icon() -> Result<image::RgbaImage> {
     Ok(image::load_from_memory(include_bytes!("../assets/kikyo2.ico"))?.into_rgba8())
 }
-fn snapshot(path: &Path, text: &str) -> Result<crate::profile::Snapshot> {
+fn selection(text: &str) -> Result<crate::profile::Selection> {
     #[cfg(target_os = "macos")]
     use crate::macos::parse_selection;
     #[cfg(windows)]
     use crate::windows::parse_selection;
-    Ok(parse_selection(text)?.read(Some(path))?)
+    parse_selection(text)
+}
+
+fn snapshot(path: &Path, text: &str) -> Result<crate::profile::Snapshot> {
+    Ok(selection(text)?.read(Some(path))?)
 }
 
 fn is_kky(path: &Path) -> bool {
@@ -205,7 +175,18 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
 }
 
 fn inspect(path: &Path, text: &str) -> Result<Value> {
-    let mut snapshot = snapshot(path, text)?;
+    let selection = selection(text)?;
+    if !selection.has_layout() {
+        return Ok(json!({"unregistered":true}));
+    }
+    let mut snapshot = match selection.read(Some(path)) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            return Ok(
+                json!({"definitionError":format!("定義ファイルを選び直してください。 {error}")}),
+            );
+        }
+    };
     let effective = snapshot.inspect();
     let keymap_layout = snapshot.keyboard_map().ok().map(|map| {
         let matrix: Vec<Value> = map

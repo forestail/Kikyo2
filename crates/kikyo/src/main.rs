@@ -108,7 +108,12 @@ fn show_effective(path: Option<&std::path::Path>) -> Result<(), Box<dyn std::err
         None => settings::default_path()?,
     };
     let text = std::fs::read_to_string(&path)?;
-    let report = parse_selection(&text)?.read(Some(&path))?.inspect()?;
+    let selection = parse_selection(&text)?;
+    let report = if selection.has_layout() {
+        selection.read(Some(&path))?.inspect()?
+    } else {
+        serde_json::json!({"unregistered": true})
+    };
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer_pretty(&mut stdout, &report)?;
     writeln!(stdout)?;

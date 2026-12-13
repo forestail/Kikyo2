@@ -140,6 +140,27 @@ impl KeyboardMap {
         self.names.keys().map(String::as_str)
     }
 
+    pub fn matrix_entries(&self) -> Vec<(Position, Key, &str)> {
+        self.positions
+            .iter()
+            .filter_map(|(&pos, &key)| {
+                self.names
+                    .iter()
+                    .find(|&(_, &named_key)| named_key == key)
+                    .map(|(name, _)| (pos, key, name.as_str()))
+            })
+            .collect()
+    }
+
+    pub fn free_entries(&self) -> Vec<(Key, &str)> {
+        let matrix: BTreeSet<Key> = self.positions.values().copied().collect();
+        self.names
+            .iter()
+            .filter(|(_, key)| !matrix.contains(key))
+            .map(|(name, &key)| (key, name.as_str()))
+            .collect()
+    }
+
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReadError> {
         let text = decode(bytes)?;
         let mut map = Self::new("Custom");

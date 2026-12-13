@@ -1,288 +1,1692 @@
 <!doctype html>
 <html lang="ja">
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta
     http-equiv="Content-Security-Policy"
     content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
   />
   <title>Kikyo2 設定</title>
   <style>
-    * {
+    :root {
+      --bg-canvas: #f3f5fa;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f8f9fd;
+      --bg-hover: #f1f3fa;
+      --border: #e2e6f0;
+      --border-subtle: #edf0f7;
+      --border-strong: #cbd2e3;
+      --text-primary: #181c32;
+      --text-secondary: #535b73;
+      --text-muted: #7c849d;
+      --accent: #4f46e5;
+      --accent-hover: #4338ca;
+      --accent-soft: #eef2ff;
+      --accent-border: #c7d2fe;
+      --accent-text: #4338ca;
+      --success: #059669;
+      --success-soft: #ecfdf5;
+      --success-border: #a7f3d0;
+      --warning: #b45309;
+      --warning-soft: #fffbeb;
+      --warning-border: #fde68a;
+      --danger: #dc2626;
+      --danger-hover: #b91c1c;
+      --danger-soft: #fef2f2;
+      --danger-border: #fecaca;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-card: 0 1px 2px rgba(24, 28, 50, 0.04), 0 4px 12px rgba(24, 28, 50, 0.03);
+      --shadow-focus: 0 0 0 3px rgba(79, 70, 229, 0.16);
+      --font-sans: "Yu Gothic UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+      --sidebar-w: 224px;
+    }
+
+    *,
+    *::before,
+    *::after {
       box-sizing: border-box;
     }
+
+    [hidden] {
+      display: none !important;
+    }
+
+    html,
     body {
       margin: 0;
-      background: #f7f8fc;
-      color: #20233c;
-      font:
-        14px/1.6 "Yu Gothic UI",
-        "Hiragino Sans",
-        sans-serif;
-      display: grid;
-      grid-template-columns: 190px 1fr;
-      grid-template-rows: 1fr auto;
-      height: 100vh;
+      padding: 0;
+      height: 100%;
     }
+
+    body {
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font: 14px/1.55 var(--font-sans);
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+      height: 100vh;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Sidebar */
     aside {
-      background: #fff;
-      border-right: 1px solid #e5e6ee;
-      grid-row: 1/3;
-      padding: 30px 15px;
+      grid-row: 1 / 3;
+      background: var(--bg-surface);
+      border-right: 1px solid var(--border);
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 20px 12px 14px;
+      user-select: none;
     }
-    strong {
+
+    .brand {
       display: flex;
       align-items: center;
-      font: bold 23px system-ui;
       gap: 10px;
-      margin: 0 9px 30px;
+      padding: 4px 8px 16px;
+      margin-bottom: 6px;
+      border-bottom: 1px solid var(--border-subtle);
     }
-    img {
-      width: 36px;
+
+    .brand img {
+      width: 32px;
+      height: 32px;
+      flex: 0 0 32px;
+      border-radius: 8px;
     }
+
+    .brand-name {
+      font-size: 16.5px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-group {
+      margin-top: 14px;
+    }
+
+    .nav-group-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.04em;
+      padding: 0 10px 6px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-btn {
+      width: 100%;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font: 500 13.5px/1.35 var(--font-sans);
+      padding: 9px 11px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+    }
+
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .nav-btn:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-weight: 600;
+      border-color: var(--accent-border);
+    }
+
+    .nav-btn svg {
+      width: 18px;
+      height: 18px;
+      flex: 0 0 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 12px 4px 0;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .power-card {
+      width: 100%;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      padding: 10px 11px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-primary);
+      cursor: pointer;
+      transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease, transform 80ms ease;
+    }
+
+    .power-card:hover:not(:disabled) {
+      transform: translateY(-0.5px);
+      box-shadow: 0 2px 8px rgba(24, 28, 50, 0.07);
+    }
+
+    .power-card:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .power-card:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .power-card:disabled {
+      cursor: default;
+    }
+
+    .power-card.is-on {
+      background: linear-gradient(180deg, #f2fdf8 0%, #e9faf2 100%);
+      border-color: #9de5c4;
+    }
+
+    .power-card.is-on:hover:not(:disabled) {
+      border-color: #6fd7aa;
+    }
+
+    .power-card.is-off {
+      background: #f4f5f9;
+      border-color: #dce0ec;
+    }
+
+    .power-card.is-off:hover:not(:disabled) {
+      background: #eceff6;
+      border-color: #c7cde0;
+    }
+
+    .power-card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      width: 100%;
+    }
+
+    .power-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .power-lamp {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: 0 0 8px;
+      background: #9ca3b8;
+      transition: background-color 180ms ease, box-shadow 180ms ease;
+    }
+
+    .power-card.is-on .power-lamp {
+      background: #10b981;
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+    }
+
+    .power-card.is-on .power-state {
+      color: #047857;
+    }
+
+    .power-card.is-off .power-state,
+    .power-card.is-standalone .power-state {
+      color: var(--text-secondary);
+    }
+
+    .power-switch {
+      position: relative;
+      width: 34px;
+      height: 19px;
+      border-radius: 999px;
+      background: #cbd2e3;
+      flex: 0 0 34px;
+      transition: background-color 160ms ease;
+    }
+
+    .power-switch::after {
+      content: "";
+      position: absolute;
+      width: 15px;
+      height: 15px;
+      left: 2px;
+      top: 2px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+      transition: transform 160ms ease;
+    }
+
+    .power-card.is-on .power-switch {
+      background: #10b981;
+    }
+
+    .power-card.is-on .power-switch::after {
+      transform: translateX(15px);
+    }
+
+    .power-card.is-standalone .power-switch {
+      display: none;
+    }
+
+    .power-layout {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      width: 100%;
+      transition: color 160ms ease, opacity 160ms ease;
+    }
+
+    .power-card.is-off .power-layout,
+    .power-card.is-standalone .power-layout {
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    /* Main Content */
+    main {
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 26px clamp(20px, 3.5vw, 40px) 36px;
+      min-width: 0;
+    }
+
+    .page-inner {
+      max-width: 860px;
+      margin: 0 auto;
+    }
+
+    .page-inner.wide {
+      max-width: 960px;
+    }
+
+    .page-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+
+    .page-title-wrap {
+      min-width: 0;
+    }
+
+    .page-title {
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.25;
+      margin: 0;
+      color: var(--text-primary);
+    }
+
+    .page-desc {
+      margin: 5px 0 0;
+      font-size: 13px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.4;
+      white-space: nowrap;
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+    }
+
+    .badge-accent {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .badge-success {
+      background: var(--success-soft);
+      border-color: var(--success-border);
+      color: var(--success);
+    }
+
+    .badge-warning {
+      background: var(--warning-soft);
+      border-color: var(--warning-border);
+      color: var(--warning);
+    }
+
+    .badge-danger {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+
+    .badge-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Section Headings & Cards */
+    .section-heading {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      letter-spacing: 0.02em;
+      margin: 24px 0 10px 2px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .section-heading:first-child {
+      margin-top: 0;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-card);
+      margin-bottom: 16px;
+      overflow: hidden;
+    }
+
+    .card-header {
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: linear-gradient(180deg, #ffffff 0%, #fbfcff 100%);
+    }
+
+    .card-header-text {
+      min-width: 0;
+    }
+
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .card-subtitle {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin: 2px 0 0;
+    }
+
+    .card-body {
+      padding: 4px 20px;
+    }
+
+    .card-body-pad {
+      padding: 16px 20px;
+    }
+
+    .card-footer {
+      padding: 12px 20px;
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Setting Rows */
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 0;
+      flex-wrap: wrap;
+    }
+
+    .setting-row + .setting-row {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .setting-row.stack {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 8px;
+    }
+
+    .setting-meta {
+      flex: 1 1 240px;
+      min-width: 0;
+    }
+
+    .setting-label {
+      display: block;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .setting-hint {
+      display: block;
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 3px;
+      line-height: 1.45;
+    }
+
+    .setting-control {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex: 0 1 auto;
+      max-width: 100%;
+    }
+
+    .setting-control.grow {
+      flex: 1 1 280px;
+      justify-content: flex-end;
+    }
+
+    /* Form Controls */
     button,
     input,
     select,
     textarea {
       font: inherit;
-      color: inherit;
-      padding: 8px 13px;
-      border: 1px solid #d7d9e6;
-      background: white;
-      border-radius: 8px;
-      max-width: 100%;
+      color: var(--text-primary);
     }
-    button,
-    select {
-      cursor: pointer;
-    }
-    button:hover {
-      background: #f1f1fb;
-    }
-    button:disabled {
-      opacity: 0.55;
-      cursor: default;
-    }
-    aside button {
-      text-align: left;
-      border: none;
-      font-weight: 600;
-      display: flex;
-      gap: 12px;
+
+    .btn {
+      display: inline-flex;
       align-items: center;
-      padding: 12px;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.35;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 130ms ease, border-color 130ms ease, color 130ms ease, box-shadow 130ms ease, transform 80ms ease;
     }
-    svg {
-      width: 20px;
-      height: 20px;
+
+    .btn:hover:not(:disabled) {
+      background: var(--bg-hover);
+      border-color: #b7c0d6;
+    }
+
+    .btn:active:not(:disabled) {
+      transform: translateY(0.5px);
+    }
+
+    .btn:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+    }
+
+    .btn-sm {
+      padding: 5px 11px;
+      font-size: 12.5px;
+      border-radius: 7px;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+      color: #ffffff;
+    }
+
+    .btn-subtle {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .btn-subtle:hover:not(:disabled) {
+      background: #e0e7ff;
+      border-color: #a5b4fc;
+    }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger);
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: #fee2e2;
+      border-color: #fca5a5;
+      color: var(--danger-hover);
+    }
+
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--text-secondary);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .btn svg {
+      width: 15px;
+      height: 15px;
       stroke: currentColor;
       fill: none;
-      stroke-width: 1.7;
-      stroke-linejoin: round;
+      stroke-width: 1.9;
       stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: 0 0 15px;
     }
-    .active {
-      background: #eeecff;
-      color: #5244bc;
+
+    .input,
+    .select,
+    .textarea {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 13.5px;
+      line-height: 1.4;
+      color: var(--text-primary);
+      max-width: 100%;
+      transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
     }
-    aside small {
-      margin: auto 10px 0;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+
+    .select {
+      cursor: pointer;
+      min-width: 160px;
+      padding-right: 28px;
+    }
+
+    .input:focus,
+    .select:focus,
+    .textarea:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: var(--shadow-focus);
+    }
+
+    .input:disabled,
+    .select:disabled {
+      background: var(--bg-subtle);
+      color: var(--text-muted);
+      border-color: var(--border);
+      cursor: not-allowed;
+    }
+
+    .input-text {
+      width: 280px;
+      max-width: 100%;
+    }
+
+    .input-full {
+      width: 100%;
+    }
+
+    .input-number {
+      width: 112px;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+
+    .textarea {
+      width: 100%;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      padding: 12px 14px;
+      resize: vertical;
+      background: #fbfcff;
+      border-color: var(--border);
+    }
+
+    .textarea-table {
+      height: 320px;
+      min-height: 180px;
+    }
+
+    .textarea-ini {
+      height: calc(100vh - 300px);
+      min-height: 260px;
+    }
+
+    .textarea-trace {
+      height: 220px;
+      min-height: 140px;
+      background: #171a26;
+      color: #dbe3f7;
+      border-color: #2b3146;
       font-size: 12px;
     }
-    aside {
-      min-height: 0;
-      overflow: auto;
+
+    .textarea-trace:focus {
+      border-color: #6366f1;
     }
-    main {
-      overflow: auto;
-      padding: 30px clamp(18px, 4vw, 48px);
+
+    .path-box {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: 7px;
+      padding: 6px 10px;
+      margin-top: 6px;
+      overflow-wrap: anywhere;
+      user-select: text;
     }
-    h1 {
-      font-size: 24px;
-      margin: 0 0 4px;
-    }
-    p,
-    small {
-      color: #646b82;
-      margin: 0;
-      display: block;
+
+    /* Toggle Switch */
+    .switch-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      user-select: none;
       font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
     }
-    section {
-      background: white;
-      border: 1px solid #e1e4ee;
-      border-radius: 14px;
-      margin: 20px 0;
-      padding: 4px 20px;
-      box-shadow: 0 2px 5px #26316304;
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 40px;
+      height: 22px;
+      flex: 0 0 40px;
     }
-    label,
-    .row,
-    footer {
+
+    .switch input {
+      position: absolute;
+      opacity: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      cursor: pointer;
+    }
+
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: #cfd5e4;
+      transition: background-color 160ms ease, box-shadow 160ms ease;
+    }
+
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      width: 16px;
+      height: 16px;
+      left: 3px;
+      top: 3px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+      transition: transform 160ms ease;
+    }
+
+    .switch input:checked + .switch-track {
+      background: var(--accent);
+    }
+
+    .switch input:checked + .switch-track::after {
+      transform: translateX(18px);
+    }
+
+    .switch input:focus-visible + .switch-track {
+      box-shadow: var(--shadow-focus);
+    }
+
+    /* Inline Checkbox */
+    .check-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    .check-inline input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* Details / Collapsible */
+    .details-box {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .details-box summary {
+      padding: 13px 20px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: var(--bg-subtle);
+      transition: background-color 140ms ease, color 140ms ease;
+    }
+
+    .details-box summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .details-box summary:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+
+    .details-box summary::after {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-right: 1.8px solid currentColor;
+      border-bottom: 1.8px solid currentColor;
+      transform: rotate(45deg);
+      transition: transform 160ms ease;
+      margin-right: 4px;
+    }
+
+    .details-box[open] summary::after {
+      transform: rotate(-135deg);
+    }
+
+    .details-content {
+      padding: 4px 20px 10px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    /* Thumb Grid (2 columns on desktop) */
+    .thumb-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .thumb-grid .card {
+      margin-bottom: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .thumb-grid .card-body {
+      flex: 1;
+      padding: 4px 16px;
+    }
+
+    .thumb-grid .card-header {
+      padding: 12px 16px;
+    }
+
+    .thumb-grid .card-footer {
+      padding: 10px 16px;
+    }
+
+    .thumb-grid .setting-row {
+      padding: 9px 0;
+      gap: 10px;
+    }
+
+    .thumb-grid .setting-meta {
+      flex: 1 1 84px;
+    }
+
+    .thumb-grid .select {
+      min-width: 120px;
+      max-width: 196px;
+      font-size: 12.5px;
+      padding: 5px 8px;
+    }
+
+    /* Effective Summary Strip */
+    .summary-strip {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      flex-wrap: wrap;
+      padding: 11px 16px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      border-radius: var(--radius-md);
+      margin-bottom: 16px;
+      font-size: 13px;
+      color: var(--text-primary);
     }
-    label,
-    .row {
-      padding: 15px 0;
-      font-weight: 600;
+
+    .summary-strip-main {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       flex-wrap: wrap;
     }
-    label + label,
-    .row + .row {
-      border-top: 1px solid #eeeef5;
+
+    .summary-strip strong {
+      color: var(--accent-text);
     }
-    .layout-management {
-      border-top: 1px solid #eeeef5;
-    }
-    .layout-management summary {
-      padding: 15px 0;
-      cursor: pointer;
-      font-weight: 600;
-    }
-    .layout-management[open] summary {
-      border-bottom: 1px solid #eeeef5;
-    }
-    input:disabled {
-      color: #686e81;
-      background: #f4f5f8;
-    }
-    input,
-    select,
-    small {
-      font-weight: 400;
-    }
-    input[type="number"] {
-      width: 105px;
-    }
-    input[type="text"],
-    textarea {
-      width: 100%;
-    }
-    footer {
-      padding: 15px 25px;
-      background: white;
-      border-top: 1px solid #e1e4ee;
-    }
-    output {
-      flex: 1;
+
+    /* Shortcut Row */
+    .shortcut-input {
+      width: 196px;
+      font-family: var(--font-mono);
       font-size: 13px;
-      color: #5046ac;
-      max-height: 72px;
-      overflow: auto;
+      text-align: center;
+      background: var(--bg-subtle);
+    }
+
+    .shortcut-input.recording {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      box-shadow: var(--shadow-focus);
+    }
+
+    /* Exclusions List */
+    .exclusion-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 0;
+    }
+
+    .exclusion-item + .exclusion-item {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .exclusion-item.is-disabled .exclusion-info {
+      opacity: 0.52;
+    }
+
+    .exclusion-info {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .exclusion-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .exclusion-value {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
       overflow-wrap: anywhere;
     }
-    #save {
-      background: #574bc5;
-      color: white;
-      border: 0;
-      padding: 10px 22px;
-      font-weight: bold;
+
+    .exclusion-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
     }
-    #save:hover {
-      background: #4536ab;
+
+    .empty-state {
+      padding: 28px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
     }
-    textarea {
-      font-family: Consolas, monospace;
-      height: 42vh;
-      margin: 18px 0;
-      resize: vertical;
+
+    .empty-state strong {
+      display: block;
+      color: var(--text-secondary);
+      font-size: 14px;
+      margin-bottom: 4px;
     }
-    b {
-      color: #5145b5;
+
+    /* Form Grid for Exclusions */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 16px;
+    }
+
+    .form-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .form-field.full {
+      grid-column: 1 / -1;
+    }
+
+    .form-field[hidden] {
+      display: none;
+    }
+
+    .form-field label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    /* Character Setting Block inside single card */
+    .char-item {
+      padding: 14px 0;
+    }
+
+    .char-item + .char-item {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .char-item-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .char-item-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .char-item-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .char-item-controls .select {
+      min-width: 140px;
+      padding: 6px 10px;
+      font-size: 13px;
+    }
+
+    /* Statistics Dashboard */
+    .stats-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 11px 16px;
+    }
+
+    .stats-toolbar-left,
+    .stats-toolbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 12px 16px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kpi-card.highlight {
+      background: linear-gradient(135deg, #eef2ff 0%, #f5f3ff 100%);
+      border-color: var(--accent-border);
+    }
+
+    .kpi-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .kpi-value {
+      font-size: 23px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .kpi-card.highlight .kpi-value {
+      color: var(--accent-text);
+    }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 1px;
+    }
+
+    /* Realistic Keyboard Heatmap */
+    .kb-shell {
+      background: linear-gradient(180deg, #1b1f2e 0%, #141724 100%);
+      border: 1px solid #2b3146;
+      border-radius: 13px;
+      padding: 12px 14px 12px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 24px rgba(17, 21, 38, 0.14);
+      color: #e4e8f5;
+    }
+
+    .kb-inspector {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 26px;
+      padding: 0 2px 9px;
+      margin-bottom: 9px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 12px;
+      flex-wrap: wrap;
+    }
+
+    .kb-inspector-info {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      color: #9ba5c2;
+    }
+
+    .kb-inspector-key {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.11);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-weight: 700;
       font-size: 12px;
     }
-    h2 {
-      font-size: 15px;
-      margin: 24px 0 -10px;
+
+    .kb-inspector-num {
+      color: #ffffff;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
     }
-    .error {
-      color: #af253c;
+
+    .kb-map-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: #9ba5c2;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 2px 8px;
+      border-radius: 999px;
+      white-space: nowrap;
     }
-    .definition {
+
+    .kb-board-scroll {
+      overflow-x: auto;
+      padding-bottom: 2px;
+    }
+
+    .kb-board {
+      min-width: 540px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 8px;
+      background: #10131e;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .kb-row {
+      display: flex;
+      gap: 4px;
+      width: 100%;
+    }
+
+    .kb-row-custom {
+      display: flex;
+      gap: 4px;
+      width: max-content;
+    }
+
+    .kb-key {
+      height: 42px;
+      min-width: 0;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      border-bottom: 3px solid rgba(0, 0, 0, 0.45);
+      background: #262b3d;
+      color: #dbe2f4;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 1px 3px;
+      position: relative;
+      overflow: hidden;
+      cursor: default;
+      user-select: none;
+      transition: transform 90ms ease, filter 110ms ease, box-shadow 110ms ease, border-color 110ms ease;
+    }
+
+    .kb-key.is-custom {
+      width: 46px;
+      flex: 0 0 46px;
+    }
+
+    .kb-key.is-mod {
+      background: #1d2130;
+      color: #8f99b6;
+      border-color: rgba(255, 255, 255, 0.07);
+    }
+
+    .kb-key.is-thumb {
+      background: #23283b;
+    }
+
+    .kb-key.is-enter-top {
+      border-bottom-right-radius: 2px;
+      border-bottom-left-radius: 7px;
+      z-index: 1;
+    }
+
+    .kb-key.is-enter-bottom {
+      border-top-left-radius: 2px;
+      border-top-right-radius: 2px;
+      border-top-color: transparent !important;
+      overflow: visible;
+      z-index: 2;
+    }
+
+    .kb-key.is-enter-bottom::before {
+      content: "";
+      position: absolute;
+      left: -1px;
+      right: -1px;
+      top: -8px;
+      height: 9px;
+      background: inherit;
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+      border-right: 1px solid rgba(255, 255, 255, 0.1);
+      pointer-events: none;
+    }
+
+    .kb-key.is-enter-top:hover,
+    .kb-key.is-enter-top:focus-visible,
+    .kb-key.is-enter-top.is-linked-hover,
+    .kb-key.is-enter-bottom:hover,
+    .kb-key.is-enter-bottom:focus-visible,
+    .kb-key.is-enter-bottom.is-linked-hover {
+      transform: none;
+    }
+
+    .kb-key:hover,
+    .kb-key:focus-visible,
+    .kb-key.is-linked-hover {
+      outline: none;
+      transform: translateY(-1px);
+      filter: brightness(1.12);
+      border-color: rgba(255, 255, 255, 0.55);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
+      z-index: 2;
+    }
+
+    .kb-key-label {
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, "Yu Gothic UI", "Hiragino Sans", sans-serif;
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .kb-key.is-mod .kb-key-label {
+      font-size: 9.5px;
+      font-weight: 600;
+    }
+
+    .kb-key-count {
+      font-size: 9px;
+      font-weight: 600;
+      line-height: 1.1;
+      margin-top: 2px;
+      opacity: 0.88;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .kb-key.is-homing::after {
+      content: "";
+      position: absolute;
+      bottom: 3px;
+      width: 10px;
+      height: 2px;
+      border-radius: 2px;
+      background: currentColor;
+      opacity: 0.45;
+    }
+
+    .kb-legend {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 12px;
+      padding: 0 4px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: #9ba5c2;
+    }
+
+    .kb-legend-scale {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .kb-legend-bar {
+      width: 168px;
+      height: 8px;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #262b3d 0%, #24345a 18%, #1d64b8 40%, #0ea5a4 60%, #eab308 82%, #ef4444 100%);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .extra-keys {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .extra-keys-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #9ba5c2;
+      margin-bottom: 8px;
+    }
+
+    .extra-keys-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .extra-key-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Footer */
+    footer {
+      grid-column: 2;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border);
+      padding: 12px clamp(20px, 3.5vw, 40px);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .status-wrap {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex: 0 0 8px;
+      background: transparent;
+    }
+
+    .status-dot.info {
+      background: var(--accent);
+    }
+
+    .status-dot.dirty {
+      background: #f59e0b;
+    }
+
+    .status-dot.success {
+      background: var(--success);
+    }
+
+    .status-dot.error {
+      background: var(--danger);
+    }
+
+    output {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      max-height: 44px;
+      overflow-y: auto;
       overflow-wrap: anywhere;
-      user-select: text;
     }
-    @media (max-width: 730px) {
-      body {
-        grid-template-columns: 148px 1fr;
+
+    output.error {
+      color: var(--danger);
+      font-weight: 600;
+    }
+
+    output.success {
+      color: var(--success);
+    }
+
+    output.dirty {
+      color: var(--warning);
+    }
+
+    .footer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 0 0 auto;
+    }
+
+    .hint-note {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 8px;
+      line-height: 1.5;
+    }
+
+    /* Responsive */
+    @media (max-width: 860px) {
+      .thumb-grid {
+        grid-template-columns: 1fr;
+      }
+      .kpi-grid {
+        grid-template-columns: 1fr;
+      }
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 720px) {
+      :root {
+        --sidebar-w: 184px;
       }
       aside {
-        padding: 22px 6px;
+        padding: 16px 8px 12px;
       }
-      strong {
-        font-size: 19px;
+      .brand-name {
+        font-size: 14.5px;
       }
-      aside button {
-        gap: 7px;
+      main {
+        padding: 18px 16px 28px;
       }
       footer {
-        padding: 10px;
+        padding: 10px 16px;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
       }
     }
   </style>
-  <aside>
-    <strong
-      ><img src="data:image/x-icon;base64,ICON_DATA" alt="" />Kikyo2</strong
-    >
-    <button class="active">
-      <svg viewBox="0 0 24 24">
-        <rect x="2" y="5" width="20" height="14" rx="3" />
-        <path
-          d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"
-        /></svg
-      >配列
-    </button>
-    <button>
-      <svg viewBox="0 0 24 24">
-        <circle cx="12" cy="13" r="8" />
-        <path d="M10 2h4M12 5V2M12 13l3-4" /></svg
-      >同時打鍵
-    </button>
-    <button>
-      <svg viewBox="0 0 24 24"><path d="M4 10V6h15l-3-3M20 14v4H5l3 3" /></svg
-      >シフト・反復
-    </button>
-    <button>
-      <svg viewBox="0 0 24 24">
-        <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
-        <circle cx="11" cy="7" r="2" />
-        <circle cx="16" cy="17" r="2" /></svg
-      >詳細設定
-    </button>
-    <button>
-      <svg viewBox="0 0 24 24"><path d="M12 2v9M6 5a9 9 0 1 0 12 0" /></svg
-      >起動・IME
-    </button>
-    <button>統計・打鍵診断</button>
-    <button>除外</button>
-    <small id="file"></small>
+
+  <aside aria-label="設定メニュー">
+    <div class="brand">
+      <img src="data:image/x-icon;base64,ICON_DATA" alt="" />
+      <span class="brand-name">桔梗 (Kikyo)</span>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">配列と打鍵</div>
+      <div class="nav-list">
+        <button class="nav-btn active" data-page="layout">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="2.5" />
+            <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8" />
+          </svg>
+          <span>配列</span>
+        </button>
+        <button class="nav-btn" data-page="timing">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="13" r="8" />
+            <path d="M10 2h4M12 5V2M12 13l3-3.5" />
+          </svg>
+          <span>同時打鍵</span>
+        </button>
+        <button class="nav-btn" data-page="shift">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
+          </svg>
+          <span>シフト・反復</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">動作環境</div>
+      <div class="nav-list">
+        <button class="nav-btn" data-page="startup">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2v9M6.2 5.4a8.5 8.5 0 1 0 11.6 0" />
+          </svg>
+          <span>起動・IME</span>
+        </button>
+        <button class="nav-btn" data-page="exclusions">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+            <path d="M9.5 12h5" />
+          </svg>
+          <span>除外設定</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="nav-group">
+      <div class="nav-group-label">分析と管理</div>
+      <div class="nav-list">
+        <button class="nav-btn" data-page="statistics">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
+          </svg>
+          <span>統計・打鍵診断</span>
+        </button>
+        <button class="nav-btn" data-page="advanced">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
+            <circle cx="11" cy="7" r="2" />
+            <circle cx="16" cy="17" r="2" />
+          </svg>
+          <span>詳細設定 (INI)</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="sidebar-foot">
+      <button
+        type="button"
+        class="power-card is-standalone"
+        id="power-card"
+        role="switch"
+        aria-checked="false"
+        aria-label="Kikyo2 のキー置換を有効・一時停止"
+        disabled
+      >
+        <div class="power-card-top">
+          <span class="power-state">
+            <span class="power-lamp" aria-hidden="true"></span>
+            <span id="power-status">常駐なし</span>
+          </span>
+          <span class="power-switch" aria-hidden="true"></span>
+        </div>
+        <div class="power-layout" id="active-layout-label">読み込み中…</div>
+      </button>
+    </div>
   </aside>
+
   <main></main>
+
   <footer>
-    <output role="status"></output><button id="reload">再読込</button
-    ><button id="save" disabled>保存して適用</button>
+    <div class="status-wrap">
+      <span class="status-dot" id="status-dot" aria-hidden="true"></span>
+      <output role="status"></output>
+    </div>
+    <div class="footer-actions">
+      <button class="btn" id="reload">再読込</button>
+      <button class="btn btn-primary" id="save" disabled>保存して適用</button>
+    </div>
   </footer>
+
   <script>
-    const $ = (s) => document.querySelector(s),
-      main = $("main"),
-      statusBox = $("output"),
-      tabs = [...document.querySelectorAll("aside button")];
+    const $ = (s) => document.querySelector(s);
+    const main = $("main");
+    const statusBox = $("output");
+    const statusDot = $("#status-dot");
+    const tabs = [...document.querySelectorAll("aside .nav-btn")];
+
     let pending = "";
     let startup = false;
-    let text = "",
-      original = "",
-      page = 0,
-      report,
-      windows,
-      waiting = false;
+    let residentEnabled = null;
+    let settingsPath = "";
+    let text = "";
+    let original = "";
+    let page = "layout";
+    let report;
+    let windows = true;
+    let waiting = false;
+    let tableDraft = "";
+    let tableBase;
+    let reportSelection;
+    let statistics;
+    let statisticsLayout = "__all__";
+    let showTraceCandidates = false;
+    let fillExclusion;
+    let layoutManagementOpen = false;
+
     const send = (op) => window.ipc.postMessage(JSON.stringify({ op, text }));
     const profiles = {
       shingeta: "新下駄配列",
@@ -290,33 +1694,22 @@
       "naginata-horizontal": "薙刀式 v17 横書き",
       "naginata-vertical": "薙刀式 v17 縦書き",
     };
-    let tableDraft, tableBase, reportSelection;
-    const filename = (path) => path.split(/[\\/]/).pop();
-    const layoutName = (id) =>
-      get("display-name", id) ||
-      filename(get("layout", id)) ||
-      profiles[get("profile", id) || "shingeta"];
-    function labelFor(id, ids = []) {
-      const name = layoutName(id);
-      return ids.some((other) => other !== id && layoutName(other) === name)
-        ? name + "（" + id + "）"
-        : name;
-    }
-    function lines() {
-      return text.replace(/^\uFEFF/, "").split(/\r?\n/);
-    }
-    function bounds(id) {
-      const a = lines(),
-        start = id
-          ? a.findIndex((x) => x.trim() === "[layout." + id + "]") + 1
-          : 0;
-      let end = a.findIndex((x, i) => i >= start && x.trim().startsWith("["));
+
+    const filename = (path) => (path ? path.split(/[\\/]/).pop() : "");
+    const linesOf = (src = text) => src.replace(/^\uFEFF/, "").split(/\r?\n/);
+    function boundsIn(src, id) {
+      const a = linesOf(src);
+      const start = id
+        ? a.findIndex((x) => x.trim() === "[layout." + id + "]") + 1
+        : 0;
+      const end = a.findIndex((x, i) => i >= start && x.trim().startsWith("["));
       return [start, end < 0 ? a.length : end];
     }
-    function get(key, id) {
-      const [s, e] = bounds(id);
+
+    function getIn(src, key, id) {
+      const [s, e] = boundsIn(src, id);
       return (
-        lines()
+        linesOf(src)
           .slice(s, e)
           .find((l) => l.split("=")[0].trim() === key)
           ?.split("=")
@@ -325,11 +1718,30 @@
           .trim() ?? ""
       );
     }
+
+    const layoutNameIn = (src, id) =>
+      getIn(src, "display-name", id) ||
+      filename(getIn(src, "layout", id)) ||
+      profiles[getIn(src, "profile", id) || "shingeta"];
+
+    function labelForIn(src, id, ids = []) {
+      const name = layoutNameIn(src, id);
+      return ids.some((other) => other !== id && layoutNameIn(src, other) === name)
+        ? name + "（" + id + "）"
+        : name;
+    }
+
+    const lines = () => linesOf(text);
+    const bounds = (id) => boundsIn(text, id);
+    const get = (key, id) => getIn(text, key, id);
+    const layoutName = (id) => layoutNameIn(text, id);
+    const labelFor = (id, ids = []) => labelForIn(text, id, ids);
+
     function put(key, value, id) {
-      const a = lines(),
-        [s, e] = bounds(id);
+      const a = lines();
+      const [s, e] = bounds(id);
       let i = a.findIndex(
-        (l, i) => i >= s && i < e && l.split("=")[0].trim() === key,
+        (l, idx) => idx >= s && idx < e && l.split("=")[0].trim() === key,
       );
       if (i >= 0) a.splice(i, 1);
       else {
@@ -341,11 +1753,12 @@
         (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
         a.join(text.includes("\r\n") ? "\r\n" : "\n");
     }
+
     function registered() {
       let id = get("active-layout");
       if (!id) {
-        const file = get("layout"),
-          profile = get("profile") || "shingeta";
+        const file = get("layout");
+        const profile = get("profile") || "shingeta";
         put("layout", "");
         put("profile", "");
         id = "default";
@@ -357,43 +1770,100 @@
       }
       return id;
     }
+
+    function idsIn(src = text) {
+      return linesOf(src)
+        .map((x) => x.trim().match(/^\[layout\.(.+)\]$/)?.[1])
+        .filter(Boolean);
+    }
+
+    const currentIds = () => idsIn(text);
+
+    function updateSidebarMeta() {
+      const runningId = getIn(original, "active-layout");
+      const runningIds = idsIn(original);
+      const el = $("#active-layout-label");
+      if (el) el.textContent = labelForIn(original, runningId, runningIds);
+      const card = $("#power-card");
+      const statusEl = $("#power-status");
+      if (!card || !statusEl) return;
+      card.classList.remove("is-on", "is-off", "is-standalone");
+      if (residentEnabled === true) {
+        card.classList.add("is-on");
+        card.disabled = false;
+        card.setAttribute("aria-checked", "true");
+        card.title = "クリックしてキー置換を一時停止";
+        statusEl.textContent = "有効";
+      } else if (residentEnabled === false) {
+        card.classList.add("is-off");
+        card.disabled = false;
+        card.setAttribute("aria-checked", "false");
+        card.title = "クリックしてキー置換を再開";
+        statusEl.textContent = "一時停止";
+      } else {
+        card.classList.add("is-standalone");
+        card.disabled = true;
+        card.setAttribute("aria-checked", "false");
+        card.title = "常駐起動中のみここから ON/OFF を切り替えられます";
+        statusEl.textContent = "常駐なし";
+      }
+    }
+
     function requestClose() {
-      if ((!tableDirty() && original === text) || confirm("未保存の変更を破棄して閉じますか？"))
+      if (
+        (!tableDirty() && original === text) ||
+        confirm("未保存の変更を破棄して閉じますか？")
+      )
         window.ipc.postMessage("exit");
     }
-    function message(msg, error = false) {
+
+    function message(msg, kind = "") {
+      if (kind === true) kind = "error";
+      else if (kind === false) kind = "";
       statusBox.textContent = msg;
-      statusBox.className = error ? "error" : "";
+      statusBox.className = kind;
+      statusDot.className = "status-dot" + (msg ? " " + (kind || "info") : "");
     }
+
     function check() {
-      message("確認中…");
+      message("確認中…", "info");
       $("#save").disabled = true;
       if (reportSelection !== selectionKey()) report = undefined;
       send("preview");
     }
+
     function selectionKey() {
       const id = get("active-layout");
       return JSON.stringify([id, get("layout", id), get("profile", id)]);
     }
+
     function tableDirty() {
-      return tableBase && tableDraft !== tableBase.table;
+      return Boolean(tableBase && tableDraft !== tableBase.table);
     }
+
     function discardTable() {
-      if (tableDirty() && !confirm("未保存の配列表の変更を破棄しますか？")) return false;
+      if (tableDirty() && !confirm("未保存の配列表の変更を破棄しますか？"))
+        return false;
       tableBase = undefined;
       return true;
     }
-    let statistics, statisticsLayout = "", fillExclusion;
+
     function receive(r) {
+      if ("residentEnabled" in r) {
+        residentEnabled =
+          typeof r.residentEnabled === "boolean" ? r.residentEnabled : null;
+        updateSidebarMeta();
+        if (!("text" in r)) return;
+      }
       if (r.target) {
-        if (page === 6) fillExclusion?.(r.target);
-        message("取得した条件を確認し、追加してください");
+        if (page === "exclusions") fillExclusion?.(r.target);
+        message("取得した条件を確認し、追加してください", "info");
         return;
       }
       if ("statistics" in r) {
         statistics = r;
-        if (r.export) message("書き出し先 " + r.export);
-        if (page === 5) draw();
+        if (r.export) message("書き出し先: " + r.export, "success");
+        if (page === "statistics") draw();
         return;
       }
       waiting = false;
@@ -422,22 +1892,22 @@
         startup = r.startup;
         if (!("text" in r)) {
           draw();
-          message("登録状態を更新しました");
+          message("自動起動の登録状態を更新しました", "success");
           return;
         }
       }
       if (r.error) {
-        message(r.error, true);
+        message(r.error, "error");
         $("#save").disabled = original === text;
-        if (page !== 3 && page !== 6) draw();
+        if (page !== "advanced" && page !== "exclusions") draw();
         return;
       }
       if ("text" in r) {
         tableBase = undefined;
         text = original = r.text;
         windows = r.windows;
-        $("#file").title = r.path;
-        $("#file").textContent = r.path.split(/[\\/]/).pop();
+        settingsPath = r.path || "";
+        updateSidebarMeta();
         check();
         draw();
         return;
@@ -445,64 +1915,128 @@
       report = r.report;
       reportSelection = selectionKey();
       const current = report.definition;
-      if (!tableBase || tableBase.path !== report.layout.path || r.definitionSaved || !tableDirty()) {
-        tableBase = {...current, path: report.layout.path};
+      if (
+        !tableBase ||
+        tableBase.path !== report.layout.path ||
+        r.definitionSaved ||
+        !tableDirty()
+      ) {
+        tableBase = { ...current, path: report.layout.path };
         tableDraft = current.table;
       }
       if (r.saved) original = pending;
       $("#save").disabled = original === text;
-      message(
-        report.definitionError ?? (r.definitionSaved
-          ? "定義ファイルに保存しました"
-          : r.saved
-          ? "保存しました"
-          : original !== text
-            ? "未保存の変更があります"
-            : ""), Boolean(report.definitionError),
-      );
-      if (page !== 3 && page !== 6) draw();
+      updateSidebarMeta();
+      if (report.definitionError) {
+        message(report.definitionError, "error");
+      } else if (r.definitionSaved) {
+        message("定義ファイルに保存しました", "success");
+      } else if (r.saved) {
+        message("設定を保存して適用しました", "success");
+      } else if (original !== text) {
+        message("未保存の変更があります", "dirty");
+      } else {
+        message("");
+      }
+      if (page !== "advanced" && page !== "exclusions") draw();
     }
-    function node(parent, tag, content) {
-      let el = document.createElement(tag);
-      parent.append(el);
-      if (content != null) el.textContent = content;
-      return el;
+
+    function el(parent, tag, attrs = {}, textContent) {
+      const node = document.createElement(tag);
+      if (typeof attrs === "string") {
+        textContent = attrs;
+        attrs = {};
+      }
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null || v === false) continue;
+        if (k === "class") node.className = v;
+        else if (k === "style" && typeof v === "object") Object.assign(node.style, v);
+        else if (k in node && k !== "list" && k !== "type") node[k] = v;
+        else node.setAttribute(k, v === true ? "" : String(v));
+      }
+      if (textContent != null) node.textContent = textContent;
+      if (parent) parent.append(node);
+      return node;
     }
-    function field(box, title, options, value, change, hint) {
-      let label = node(box, "label"),
-        span = node(label, "span", title);
-      if (hint) node(span, "small", hint);
-      let el = node(label, typeof options === "string" ? "input" : "select");
-      if (el.tagName === "SELECT")
-        for (let [v, name] of Object.entries(options))
-          el.add(new Option(name, v));
-      else el.type = options;
-      el.value = value;
-      if (el.tagName === "INPUT") {
-        el.oninput = () => {
-          change(el.value);
-          $("#save").disabled = false;
-          message("保存時に内容を検証します");
-        };
-      } else
-        el.onchange = () => {
-          change(el.value);
-          check();
-        };
-      return el;
+
+    function makeBadge(parent, textContent, variant = "") {
+      return el(parent, "span", { class: "badge" + (variant ? " badge-" + variant : "") }, textContent);
     }
-    const source = (v) =>
+
+    function settingRow(parent, title, hint) {
+      const row = el(parent, "div", { class: "setting-row" });
+      const meta = el(row, "div", { class: "setting-meta" });
+      el(meta, "span", { class: "setting-label" }, title);
+      if (hint) el(meta, "span", { class: "setting-hint" }, hint);
+      const control = el(row, "div", { class: "setting-control" });
+      return { row, meta, control };
+    }
+
+    function selectField(parent, title, options, value, onChange, hint) {
+      const { row, meta, control } = settingRow(parent, title, hint);
+      const select = el(control, "select", { class: "select", "aria-label": title });
+      for (const [v, name] of Object.entries(options)) {
+        select.add(new Option(name, v));
+      }
+      select.value = value;
+      select.onchange = () => {
+        onChange(select.value);
+        check();
+      };
+      return { row, meta, control, select };
+    }
+
+    function inputField(parent, title, type, value, onChange, hint, extraClass = "") {
+      const { row, meta, control } = settingRow(parent, title, hint);
+      const cls = "input " + (type === "number" ? "input-number" : "input-text") + (extraClass ? " " + extraClass : "");
+      const input = el(control, "input", { type, class: cls, "aria-label": title });
+      input.value = value;
+      input.oninput = () => {
+        onChange(input.value);
+        $("#save").disabled = false;
+        message("未保存の変更があります（保存時に検証します）", "dirty");
+      };
+      return { row, meta, control, input };
+    }
+
+    function pageFrame(title, desc, badgeText, wide = false) {
+      const inner = el(main, "div", { class: "page-inner" + (wide ? " wide" : "") });
+      const header = el(inner, "div", { class: "page-header" });
+      const titleWrap = el(header, "div", { class: "page-title-wrap" });
+      el(titleWrap, "h1", { class: "page-title" }, title);
+      if (desc) el(titleWrap, "p", { class: "page-desc" }, desc);
+      if (badgeText) makeBadge(header, badgeText, "accent");
+      return { inner, header };
+    }
+
+    const sourceLabel = (v) =>
       ({
-        registration: "この配列の個別設定",
+        registration: "個別設定",
         layout: "配列定義ファイル",
-        default: "Kikyo2 の既定値",
-        "legacy-default": "旧版から引き継いだ共通設定",
-      })[v.source.kind];
+        default: "既定値",
+        "legacy-default": "旧版引き継ぎ",
+      })[v.source.kind] || v.source.kind;
+
+    const sourceVariant = (v) =>
+      ({
+        registration: "accent",
+        layout: "success",
+        default: "",
+        "legacy-default": "warning",
+      })[v.source.kind] || "";
+
     const modes = {
       fixed: "固定時間",
       overlap: "重なり率",
       lead: "先押し比較",
     };
+
+    const modeHints = {
+      fixed: "押下差の上限と最小の重なり時間で判定します（三打鍵以上にも対応）。",
+      overlap: "後押しキーの保持時間に対する重なり時間の割合で判定します。",
+      lead: "先押しキーの打鍵時間に対する押下差の割合で判定します（やまぶきR参照方式）。",
+    };
+
     const params = {
       fixed: {
         max_skew_ms: ["押下差の上限（ms）", 25],
@@ -511,600 +2045,2000 @@
       overlap: { overlap_min_percent: ["重なり率の下限（%）", 35] },
       lead: { lead_max_percent: ["押下差の割合の上限（%）", 50] },
     };
+
     function definitionOptions(prefix, changes) {
-      const options = {...report.definition.options};
+      const options = { ...report.definition.options };
       for (const key of Object.keys(options)) {
         if (key === prefix || key.startsWith(prefix + ".")) delete options[key];
       }
       Object.assign(options, changes);
       return options;
     }
-    function writeOptions(options, table = report.definition.table, baseline = report.definition) {
+
+    function writeOptions(
+      options,
+      table = report.definition.table,
+      baseline = report.definition,
+    ) {
       if (waiting) return;
       const op = report.definition.kky ? "write-definition" : "save-definition-as";
-      if (tableDirty() && baseline === report.definition &&
-          !confirm("未保存の配列表の変更を破棄しますか？")) return;
-      if (op === "write-definition" && !confirm("定義ファイルに保存しますか？\n" + report.layout.path))
+      if (
+        tableDirty() &&
+        baseline === report.definition &&
+        !confirm("未保存の配列表の変更を破棄しますか？")
+      )
+        return;
+      if (
+        op === "write-definition" &&
+        !confirm("定義ファイルに保存しますか？\n" + report.layout.path)
+      )
         return;
       waiting = true;
-      window.ipc.postMessage(JSON.stringify({op, text, table, options,
-        definitionPath: report.layout.path, original: baseline.original, sourceKky: baseline.kky}));
+      window.ipc.postMessage(
+        JSON.stringify({
+          op,
+          text,
+          table,
+          options,
+          definitionPath: report.layout.path,
+          original: baseline.original,
+          sourceKky: baseline.kky,
+        }),
+      );
     }
-    function fileButton(parent, action, hint) {
-      const row = node(parent, "div");
-      row.className = "row";
-      if (hint) node(row, "small", hint);
-      node(row, "button", report.definition.kky
-        ? action === "table" ? "配列表を定義ファイルに保存" : "この値を定義ファイルに書き込む"
-        : ".kky として別名保存…").onclick = action === "table"
-        ? () => writeOptions(tableBase.options, tableDraft, tableBase)
-        : action;
-      return row;
+
+    function definitionFooter(card, action, hint) {
+      const foot = el(card, "div", { class: "card-footer" });
+      el(
+        foot,
+        "span",
+        { class: "setting-hint", style: { marginTop: "0" } },
+        hint ||
+          (report.definition.kky
+            ? "変更した設定を現在の .kky ファイルへ保存できます。"
+            : ".kky 形式として別名保存すると設定も一緒に記録されます。"),
+      );
+      const label = report.definition.kky
+        ? action === "table"
+          ? "配列表を定義ファイルに保存"
+          : "定義ファイルに書き込む"
+        : ".kky として別名保存…";
+      const btn = el(foot, "button", { class: "btn btn-sm btn-subtle" }, label);
+      btn.onclick =
+        action === "table"
+          ? () => writeOptions(tableBase.options, tableDraft, tableBase)
+          : action;
+      return foot;
     }
+
     function usesIndividual(key, id) {
-      return Boolean(get("override." + key, id)) || !Object.hasOwn(report.definition.options, key);
+      return (
+        Boolean(get("override." + key, id)) ||
+        !Object.hasOwn(report.definition.options, key)
+      );
     }
-    function followField(box, title, value, change, key, hint) {
+
+    function followField(parent, title, value, change, key, hint) {
       const defined = Object.hasOwn(report.definition.options, key);
-      const select = field(box, title, {"": "定義ファイルに従う", custom: "この配列の個別設定を使う"},
-        value ? "custom" : "", change, hint);
+      const { select, meta } = selectField(
+        parent,
+        title,
+        { "": "定義ファイルに従う", custom: "この配列の個別設定を使う" },
+        value ? "custom" : "",
+        change,
+        hint,
+      );
       select.options[0].disabled = !defined;
+      return { select, meta };
     }
+
     function setGroup(prefix, values) {
       const id = registered();
       const [s, e] = bounds(id);
-      const keys = lines().slice(s, e).map(line => line.split("=")[0].trim())
-        .filter(key => key === "override." + prefix || key.startsWith("override." + prefix + "."));
+      const keys = lines()
+        .slice(s, e)
+        .map((line) => line.split("=")[0].trim())
+        .filter(
+          (key) =>
+            key === "override." + prefix ||
+            key.startsWith("override." + prefix + "."),
+        );
       for (const key of keys) put(key, "", id);
-      for (const [key, value] of Object.entries(values)) put("override." + key, String(value), id);
+      for (const [key, value] of Object.entries(values))
+        put("override." + key, String(value), id);
     }
+
     function thumbValues(slot, value) {
       const prefix = "thumb." + slot;
-      const entries = value.key === "none" ? {key: "none"} : value.mode === "prefix"
-        ? {key: value.key, mode: value.mode} : value;
-      return Object.fromEntries(Object.entries(entries).map(([key, value]) => [prefix + "." + key, String(value)]));
-    }
-    function drawThumbs() {
-      node(main, "h2", "親指シフト");
-      for (const [slot, title] of Object.entries({left:"左親指", right:"右親指", ext1:"拡張親指 1", ext2:"拡張親指 2"})) {
-        const section = node(main, "section");
-        const prefix = "thumb." + slot;
-        const id = get("active-layout");
-        const value = report.thumb[slot].value;
-        const override = get("override." + prefix + ".key", id);
-        const custom = usesIndividual(prefix + ".key", id);
-        followField(section, title, custom,
-          (choice) => setGroup(prefix, choice ? thumbValues(slot, value) : {}), prefix + ".key",
-          "適用値　" + (value.key === "none" ? "無効" : value.key) + " ・ " + source(report.thumb[slot]));
-        if (!custom) continue;
-        const draft = {key: override || value.key, mode: get("override." + prefix + ".mode", id) || value.mode || "held",
-          tap: get("override." + prefix + ".tap", id) || value.tap || "none",
-          repeat: get("override." + prefix + ".repeat", id) || String(value.repeat ?? false)};
-        const update = (values) => setGroup(prefix, thumbValues(slot, {...draft, ...values}));
-        const keyNames = ["none", ...report.definition.keys];
-        field(section, "親指キー", Object.fromEntries(keyNames.map(key => [key, key === "none" ? "無効" : key])), draft.key, key => update({key}));
-        if (draft.key !== "none") {
-          field(section, "動作", {held:"保持", chord:"同時打鍵", prefix:"前置"}, draft.mode,
-            mode => update({mode, tap:"none", repeat:"false"}));
-          if (draft.mode !== "prefix") {
-            field(section, "単打の出力", {none:"無出力", native:"割当キー", space:"Space"}, draft.tap,
-              tap => update({tap, repeat: tap === "none" ? "false" : draft.repeat}));
-            if (draft.tap !== "none")
-              field(section, "単打の反復", {false:"無効", true:"有効"}, draft.repeat, repeat => update({repeat}));
-          }
-        }
-        fileButton(section, () => writeOptions(definitionOptions(prefix, thumbValues(slot, draft))));
-      }
-    }
-    let layoutManagementOpen = false;
-    function draw() {
-      const previousManagement = main.querySelector(".layout-management");
-      if (previousManagement) layoutManagementOpen = previousManagement.open;
-      main.replaceChildren();
-      const id = get("active-layout"),
-        ids = lines()
-          .map((x) => x.trim().match(/^\[layout\.(.+)\]$/)?.[1])
-          .filter(Boolean);
-      node(main, "h1", tabs[page].textContent.trim());
-      if (page === 5) {
-        drawStatistics();
-        return;
-      }
-      if (page === 6) {
-        drawExclusions();
-        return;
-      }
-      node(
-        main,
-        "p",
-        [
-          "配列を選ぶと、その配列の打鍵設定も切り替わります。",
-          "複数のキーを同時押しとして扱う条件を調整します。",
-          "文字キーを押し続けたときの動作を選びます。",
-          "INI を直接編集できます。除外・起動時の状態は再起動後に反映されます。",
-          "変換するタイミングは保存後に反映されます。起動時の変換は次回起動から有効です。",
-        ][page],
+      const entries =
+        value.key === "none"
+          ? { key: "none" }
+          : value.mode === "prefix"
+            ? { key: value.key, mode: value.mode }
+            : value;
+      return Object.fromEntries(
+        Object.entries(entries).map(([k, v]) => [prefix + "." + k, String(v)]),
       );
-      if (page === 3) {
-        let editor = node(main, "textarea");
-        editor.spellcheck = false;
-        editor.value = text;
-        editor.setAttribute("aria-label", "設定ファイル");
-        editor.oninput = () => {
-          text = editor.value;
-          $("#save").disabled = false;
-          message("保存時に内容を検証します");
-        };
-        node(main, "small", $("#file").title).style.overflowWrap = "anywhere";
-        node(
-          main,
-          "small",
-          windows
-            ? "全体設定の例　ime=imm　／　exclude-exe=example.exe"
-            : "全体設定の例　ime=source　／　exclude-bundle=com.example.app",
+    }
+
+    /* ==================== PAGE: LAYOUT ==================== */
+    function drawLayoutPage(id, ids) {
+      const { inner } = pageFrame(
+        "配列",
+        "使用する配列と物理キーマップを選び、定義ファイルの管理や配列表の編集を行えます。",
+      );
+
+      // 1. Active layout card
+      const card = el(inner, "section", { class: "card" });
+      const head = el(card, "div", { class: "card-header" });
+      const headText = el(head, "div", { class: "card-header-text" });
+      el(headText, "h2", { class: "card-title" }, "使用する配列");
+      el(
+        headText,
+        "p",
+        { class: "card-subtitle" },
+        "配列を切り替えると、その配列に紐づく同時打鍵・シフト設定も自動で切り替わります。",
+      );
+      if (report && !report.definitionError) {
+        makeBadge(
+          head,
+          report.layout.input === "kana" ? "かな入力向け" : "ローマ字入力向け",
+          "accent",
         );
-        return;
       }
-      let box = node(main, "section");
-      const path = get("layout", id);
-      if (page === 4) {
-        field(
-          box,
-          "起動時の変換",
-          { true: "有効", false: "一時停止" },
-          get("enabled") || "true",
-          (v) => put("enabled", v),
-        );
-        if (!windows) {
-          field(box, "変換するタイミング", {source: "日本語入力時のみ", always: "常に変換"},
-            get("ime") || "source", (v) => put("ime", v),
-            "「日本語入力時のみ」は、日本語の入力ソースを選んでいるときにキーを置換します。");
-        }
-        if (windows) {
-          field(box, "IMEへのアクセス方法", {
-            auto: "自動（入力欄 → アプリのウィンドウ）",
-            tsf: "TSF 互換（入力欄を優先）",
-            imm: "IMM（アプリのウィンドウ）",
-            always: "無視（常に変換）",
-          }, get("ime") === "always" ? "always" : get("ime-access") || "auto", (value) => {
-            put("ime", value === "always" ? "always" : "imm");
-            if (value !== "always") put("ime-access", value);
-          }, "IME を確認する方式を選びます。「無視」は英数入力時にも配列を適用します。");
-        }
-        const shortcutBox = node(main, "section");
-        node(shortcutBox, "h2", "管理ショートカット");
-        node(shortcutBox, "p", "保存後に常駐を再起動すると適用されます。");
-        for (const [key, label] of [
-          ["shortcut-settings", "設定を開く"],
-          ["shortcut-toggle", "変換を一時停止・再開"],
-          ["shortcut-next", "次の配列へ"],
-        ]) {
-          const row = node(shortcutBox, "section");
-          const value = get(key);
-          const input = field(row, label, "text",
-            value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value,
-            value => put(key, value.trim()),
-            "空欄で無効。入力例 " + (windows ? "Ctrl+Alt+K" : "Control+Option+K"));
-          input.spellcheck = false;
-          const button = node(row, "button", "キーを押して設定");
-          let waitingForKey = false;
-          button.onclick = () => {
-            waitingForKey = true;
-            button.textContent = "キー入力を待っています";
-            input.focus();
-          };
-          input.onblur = () => {
-            waitingForKey = false;
-            button.textContent = "キーを押して設定";
-          };
-          input.onkeydown = e => {
-            if (!waitingForKey) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.repeat || /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code)) return;
-            if (!e.code || e.code === "Unidentified") return;
-            input.value = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift",
-              e.metaKey && "Meta", e.code].filter(Boolean).join("+");
-            input.dispatchEvent(new Event("input"));
-            input.blur();
-            check();
-          };
-          node(row, "button", "解除").onclick = () => {
-            input.value = "";
-            input.dispatchEvent(new Event("input"));
-            check();
-          };
-        }
-        {
-          node(main, "h2", "ログイン時の起動");
-          const row = node(node(main, "section"), "div");
-          row.className = "row";
-          node(
-            row,
-            "span",
-            startup ? "自動起動を登録済み" : "自動起動は未登録",
-          );
-          node(
-            row,
-            "button",
-            startup ? "登録を解除" : "自動起動に登録",
-          ).onclick = () => {
-            if (text !== original)
-              return message("先に設定を保存してください", true);
-            if (
-              confirm(
-                startup
-                  ? "Kikyo2 の自動起動登録を解除しますか？"
-                  : "この設定ファイルで Kikyo2 を自動起動しますか？",
-              )
-            )
-              send(startup ? "disable" : "enable");
-          };
-          node(main, "small", "次回のログイン時に適用されます。");
-        }
-        return;
-      }
-      if (page === 0) {
-        const maps = node(main, "section");
-        const mapOwner = id || undefined;
-        field(maps, "物理キーマップ", "text", get("keymap", mapOwner), value =>
-          put("keymap", value, mapOwner),
-          "jis106、us101、ax、またはカスタムマップのファイルパス");
-        if (report?.keymap) node(maps, "small", "適用マップ　" + report.keymap);
-        const choices = ids.length ? ids : [""];
-        const layoutSelect = field(
-          box,
-          "使う配列",
-          Object.fromEntries(choices.map((i) => [i, labelFor(i, choices)])),
-          id,
-          (v) => {
-            if (discardTable()) put("active-layout", v);
-          },
-        );
-        field(box, "表示名", "text", get("display-name", id), (value) => {
+
+      const body = el(card, "div", { class: "card-body" });
+      const choices = ids.length ? ids : [""];
+      const { select: layoutSelect } = selectField(
+        body,
+        "登録済み配列",
+        Object.fromEntries(choices.map((i) => [i, labelFor(i, choices)])),
+        id,
+        (v) => {
+          if (discardTable()) put("active-layout", v);
+        },
+        "通知領域・メニューバーやショートカットでも順次切り替えできます。",
+      );
+
+      inputField(
+        body,
+        "表示名",
+        "text",
+        get("display-name", id),
+        (value) => {
           const name = value.trim();
           const current = get("active-layout") || (name ? registered() : "");
           if (current) put("display-name", name, current);
           for (const option of layoutSelect.options)
             option.textContent = labelFor(option.value || current, choices);
-        }, "空欄にすると定義ファイル名または内蔵配列名を表示します。");
-        const definition = node(box, "div");
-        definition.className = "row";
-        const info = node(definition, "span", "使用する定義ファイル");
-        node(info, "small", report?.layout.path ?? path).className = "definition";
-        if (report && !report.definitionError)
-          node(info, "small", "IME 側で選ぶ入力方式　" + (report.layout.input === "kana" ? "かな入力" : "ローマ字入力"));
-        const add = node(box, "div");
-        add.className = "row";
-        node(add, "button", "定義ファイルを追加…").onclick = () =>
-          discardTable() && send("browse-add");
-        node(add, "button", "新しい定義ファイル…").onclick = () =>
-          discardTable() && send("new-definition");
-        const management = node(box, "details");
-        management.className = "layout-management";
-        management.open = layoutManagementOpen;
-        node(management, "summary", "選択中の配列を管理");
-        const replace = node(management, "div");
-        replace.className = "row";
-        node(replace, "button", "別の定義ファイルに差し替え…").onclick = () =>
-          discardTable() && send("browse-replace");
-        const row = node(management, "div");
-        row.className = "row";
-        node(row, "span", "配列と打鍵設定を複製");
-        let name = node(row, "input");
-        name.placeholder = "複製の名前（半角英数字）";
-        name.setAttribute("aria-label", "複製の名前");
-        name.style.width = "195px";
-        node(row, "button", "複製").onclick = () => {
-          const v = name.value.trim();
+        },
+        "空欄にすると定義ファイル名または内蔵配列名を表示します。",
+      );
+
+      const defRow = el(body, "div", { class: "setting-row stack" });
+      const defTop = el(defRow, "div", {
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "10px",
+          flexWrap: "wrap",
+        },
+      });
+      el(defTop, "span", { class: "setting-label" }, "使用する定義ファイル");
+      const defBtns = el(defTop, "div", { class: "setting-control" });
+      el(defBtns, "button", { class: "btn btn-sm" }, "定義ファイルを追加…").onclick =
+        () => discardTable() && send("browse-add");
+      el(defBtns, "button", { class: "btn btn-sm btn-subtle" }, "新規作成…").onclick =
+        () => discardTable() && send("new-definition");
+      const path = get("layout", id);
+      el(defRow, "div", { class: "path-box" }, report?.layout?.path ?? (path || "（内蔵配列）"));
+
+      // Collapsible layout management
+      const management = el(card, "details", {
+        class: "details-box layout-management",
+        open: layoutManagementOpen,
+      });
+      el(management, "summary", {}, "選択中の配列を管理（差し替え・複製・削除）");
+      const mgmtBody = el(management, "div", { class: "details-content" });
+
+      const replaceRow = settingRow(
+        mgmtBody,
+        "定義ファイルを差し替え",
+        "登録IDと個別調整を保ったまま、参照先の定義ファイルだけを変更します。",
+      );
+      el(
+        replaceRow.control,
+        "button",
+        { class: "btn btn-sm" },
+        "別のファイルを選択…",
+      ).onclick = () => discardTable() && send("browse-replace");
+
+      const dupRow = settingRow(
+        mgmtBody,
+        "配列と打鍵設定を複製",
+        "同じ定義ファイルで別の打鍵設定を試したいときに便利です。",
+      );
+      const dupInput = el(dupRow.control, "input", {
+        type: "text",
+        class: "input",
+        style: { width: "190px" },
+        placeholder: "新しいID（半角英数字）",
+        "aria-label": "複製の名前",
+      });
+      el(dupRow.control, "button", { class: "btn btn-sm" }, "複製").onclick = () => {
+        const v = dupInput.value.trim();
+        if (
+          !/^[a-zA-Z0-9_-]+$/.test(v) ||
+          ids.includes(v) ||
+          (!id && v === "default")
+        ) {
+          return message(
+            "重複しない半角英数字・ハイフン・下線のIDを指定してください",
+            "error",
+          );
+        }
+        const old = registered();
+        const [s, e] = bounds(old);
+        text += "\n[layout." + v + "]\n" + lines().slice(s, e).join("\n") + "\n";
+        put("active-layout", v);
+        check();
+      };
+
+      if (ids.length > 1) {
+        const removeRow = settingRow(
+          mgmtBody,
+          "配列一覧から削除",
+          "設定一覧から取り除くだけで、定義ファイル自体は削除されません。",
+        );
+        el(
+          removeRow.control,
+          "button",
+          { class: "btn btn-sm btn-danger" },
+          "一覧から削除",
+        ).onclick = () => {
           if (
-            !/^[a-zA-Z0-9_-]+$/.test(v) ||
-            ids.includes(v) ||
-            (!id && v === "default")
+            !discardTable() ||
+            !confirm(
+              labelFor(id, ids) +
+                " とその打鍵設定を配列一覧から削除しますか？",
+            )
           )
-            return message(
-              "重複しない半角英数字・ハイフン・下線の名前を指定してください",
-              true,
-            );
-          const old = registered(),
-            [s, e] = bounds(old);
-          text +=
-            "\n[layout." + v + "]\n" + lines().slice(s, e).join("\n") + "\n";
-          put("active-layout", v);
+            return;
+          const a = lines();
+          const [s, e] = bounds(id);
+          a.splice(s - 1, e - s + 1);
+          text =
+            (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+            a.join(text.includes("\r\n") ? "\r\n" : "\n");
+          put(
+            "active-layout",
+            ids.find((v) => v !== id),
+          );
+          draw();
           check();
         };
-        if (ids.length > 1) {
-          const remove = node(management, "div");
-          remove.className = "row";
-          node(remove, "small", "配列ファイルは削除されません");
-          node(remove, "button", "配列一覧から削除").onclick = () => {
-            if (!discardTable() || !confirm(labelFor(id, ids) + " とその打鍵設定を配列一覧から削除しますか？")) return;
-            const a = lines(),
-              [s, e] = bounds(id);
-            a.splice(s - 1, e - s + 1);
-            text =
-              (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
-              a.join(text.includes("\r\n") ? "\r\n" : "\n");
-            put(
-              "active-layout",
-              ids.find((v) => v !== id),
-            );
-            draw();
-            check();
-          };
+      }
+
+      // 2. Physical keymap card
+      const mapCard = el(inner, "section", { class: "card" });
+      const mapHead = el(mapCard, "div", { class: "card-header" });
+      const mapHeadText = el(mapHead, "div", { class: "card-header-text" });
+      el(mapHeadText, "h2", { class: "card-title" }, "物理キーマップ");
+      el(
+        mapHeadText,
+        "p",
+        { class: "card-subtitle" },
+        "お使いの物理キーボード配列に合わせてスキャンコードを対応付けます。",
+      );
+      if (report?.keymap) makeBadge(mapHead, "適用中: " + report.keymap, "success");
+
+      const mapBody = el(mapCard, "div", { class: "card-body" });
+      const mapOwner = id || undefined;
+      const currentMapVal = get("keymap", mapOwner);
+      const builtins = ["", "jis106", "us101", "ax"];
+      const isCustomMap = !builtins.includes(currentMapVal.toLowerCase());
+      const presetVal = isCustomMap ? "__custom__" : currentMapVal.toLowerCase();
+
+      const presetRow = settingRow(
+        mapBody,
+        "キーボード種別",
+        "この配列専用のキーマップを指定するか、全体設定（既定は JIS106）を使用します。",
+      );
+      const mapSel = el(presetRow.control, "select", {
+        class: "select",
+        "aria-label": "物理キーマップの種別",
+      });
+      for (const [v, label] of Object.entries({
+        "": "全体設定に従う（既定: JIS106）",
+        jis106: "JIS 106/109 (jis106)",
+        us101: "US 101/104 (us101)",
+        ax: "AX (ax)",
+        __custom__: "カスタムマップファイル…",
+      })) {
+        mapSel.add(new Option(label, v));
+      }
+      mapSel.value = presetVal;
+
+      const customPathRow = inputField(
+        mapBody,
+        "カスタムマップのパス",
+        "text",
+        isCustomMap ? currentMapVal : "",
+        (val) => put("keymap", val.trim(), mapOwner),
+        "設定ファイルからの相対パスまたは絶対パス（例: map/jis106_sample.txt）",
+      );
+      customPathRow.input.placeholder = "map/custom_map.txt";
+      customPathRow.row.hidden = presetVal !== "__custom__";
+
+      mapSel.onchange = () => {
+        if (mapSel.value === "__custom__") {
+          customPathRow.row.hidden = false;
+          customPathRow.input.focus();
+        } else {
+          customPathRow.row.hidden = true;
+          customPathRow.input.value = "";
+          put("keymap", mapSel.value, mapOwner);
+          check();
         }
-        if (report) {
-          node(main, "h2", "キー配列・シフト面");
-          const editorBox = node(main, "section");
-          const editor = node(editorBox, "textarea");
-          editor.setAttribute("aria-label", "キー配列・シフト面");
-          editor.spellcheck = false;
-          editor.value = tableDraft;
-          editor.oninput = () => {
-            const newline = tableBase.table.includes("\r\n") ? "\r\n" : "\n";
-            tableDraft = editor.value.replace(/\n/g, newline);
-            message(tableDirty() ? "配列表に未保存の変更があります" : "");
-          };
-          fileButton(editorBox, "table");
-          if (report.definition.kky)
-            node(editorBox, "button", "配列表と設定を別名保存…").onclick = () => {
-              window.ipc.postMessage(JSON.stringify({op:"save-definition-as", table:tableDraft,
-                options:tableBase.options, original:tableBase.original, sourceKky:tableBase.kky}));
+      };
+
+      // 3. Layout table editor card
+      if (report) {
+        const editorCard = el(inner, "section", { class: "card" });
+        const edHead = el(editorCard, "div", { class: "card-header" });
+        const edHeadText = el(edHead, "div", { class: "card-header-text" });
+        const edTitle = el(edHeadText, "h2", { class: "card-title" }, "キー配列・シフト面");
+        const dirtyBadge = makeBadge(edTitle, "未保存の変更", "warning");
+        dirtyBadge.hidden = !tableDirty();
+        el(
+          edHeadText,
+          "p",
+          { class: "card-subtitle" },
+          "配列表やシフト面の定義を直接編集できます。同時打鍵・親指設定は専用タブから変更してください。",
+        );
+
+        const edBody = el(editorCard, "div", { class: "card-body-pad" });
+        const editor = el(edBody, "textarea", {
+          class: "textarea textarea-table",
+          "aria-label": "キー配列・シフト面",
+          spellcheck: false,
+        });
+        editor.value = tableDraft;
+        editor.oninput = () => {
+          const newline = tableBase.table.includes("\r\n") ? "\r\n" : "\n";
+          tableDraft = editor.value.replace(/\n/g, newline);
+          const dirty = tableDirty();
+          dirtyBadge.hidden = !dirty;
+          message(dirty ? "配列表に未保存の変更があります" : "", dirty ? "dirty" : "");
+        };
+
+        const edFoot = el(editorCard, "div", { class: "card-footer" });
+        el(
+          edFoot,
+          "span",
+          { class: "setting-hint", style: { marginTop: "0" } },
+          "コメントや文字コード（UTF-8 / UTF-16 / Shift_JIS）を保持して保存します。",
+        );
+        const edBtns = el(edFoot, "div", { class: "setting-control" });
+        if (report.definition.kky) {
+          el(edBtns, "button", { class: "btn btn-sm" }, "別名で .kky 保存…").onclick =
+            () => {
+              window.ipc.postMessage(
+                JSON.stringify({
+                  op: "save-definition-as",
+                  table: tableDraft,
+                  options: tableBase.options,
+                  original: tableBase.original,
+                  sourceKky: tableBase.kky,
+                }),
+              );
             };
         }
-        node(
-          main,
-          "small",
-          "「保存して適用」で配列の切り替えや追加が反映されます。常駐メニューから次の配列に切り替えられます。",
+        el(
+          edBtns,
+          "button",
+          { class: "btn btn-sm btn-primary" },
+          report.definition.kky
+            ? "配列表を定義ファイルに保存"
+            : ".kky として別名保存…",
+        ).onclick = () => writeOptions(tableBase.options, tableDraft, tableBase);
+      }
+
+      el(
+        inner,
+        "p",
+        { class: "hint-note" },
+        "「保存して適用」を押すと、配列の切り替えや追加が常駐プロセスへ反映されます。",
+      );
+    }
+
+    /* ==================== PAGE: TIMING ==================== */
+    function drawTimingPage(id, ids) {
+      const { inner } = pageFrame(
+        "同時打鍵",
+        "複数のキーを同時押しとして認識する判定方式と閾値を調整します。",
+        labelFor(id, ids),
+      );
+      if (!report || report.definitionError) {
+        const empty = el(inner, "section", { class: "card" });
+        el(
+          empty,
+          "div",
+          { class: "empty-state" },
+          report?.definitionError
+            ? "定義ファイルにエラーがあるため表示できません。"
+            : "配列設定を読み込んでいます…",
         );
         return;
       }
-      node(
-        box,
-        "div",
-        labelFor(id, ids),
-      ).className = "row";
-      if (!report || report.definitionError) return;
-      box = node(main, "section");
-      if (page === 1) {
-        const t = report.timing;
-        const mode = get("override.timing.mode", id) || t.value.mode;
-        const custom = usesIndividual("timing.mode", id);
-        function timingValues(mode) {
-          const current = get("active-layout");
-          const same = get("override.timing.mode", current) === mode;
-          const values = {"timing.mode":mode};
-          for (const [key, [, fallback]] of Object.entries(params[mode])) {
-            const saved = same ? get("override.timing." + key, current) : "";
-            values["timing." + key] = String(saved || t.value[key] || (t.value[key] === 0 ? 0 : fallback));
-          }
-          return values;
+
+      const t = report.timing;
+      const mode = get("override.timing.mode", id) || t.value.mode;
+      const custom = usesIndividual("timing.mode", id);
+
+      function timingValues(targetMode) {
+        const current = get("active-layout");
+        const same = get("override.timing.mode", current) === targetMode;
+        const values = { "timing.mode": targetMode };
+        for (const [key, [, fallback]] of Object.entries(params[targetMode])) {
+          const saved = same ? get("override.timing." + key, current) : "";
+          values["timing." + key] = String(
+            saved || t.value[key] || (t.value[key] === 0 ? 0 : fallback),
+          );
         }
-        followField(box, "同時打鍵の設定", custom,
-          (choice) => setGroup("timing", choice ? timingValues(mode) : {}), "timing.mode",
-          "適用値　" + modes[t.value.mode] + " ・ " + source(t));
-        field(box, "判定方式", modes, mode, (value) => setGroup("timing", timingValues(value))).disabled = !custom;
-        for (const [key, [title]] of Object.entries(params[mode])) {
-          const setting = "timing." + key;
-          const input = field(box, title, "number", timingValues(mode)[setting],
-            (value) => setGroup("timing", {...timingValues(mode), [setting]: value}));
-          input.disabled = !custom;
-          input.min = key === "min_overlap_ms" ? 1 : 0;
-        }
-        if (custom) fileButton(box, () => writeOptions(definitionOptions("timing", timingValues(mode))));
-      } else {
-        for (const [key, title] of Object.entries({
-          continuous: "文字キー連続シフト",
-          repeat_assigned: "割り当てのあるキーの反復",
-          repeat_unassigned: "未割り当てキーの反復",
-        })) {
-          const c = report.character[key];
-          const setting = "character." + key;
-          const value = get("override." + setting, id) || String(c.value);
-          const custom = usesIndividual(setting, id);
-          const group = node(main, "section");
-          followField(group, title, custom,
-            (choice) => setGroup(setting, choice ? {[setting]: value} : {}), setting,
-            "適用値　" + (c.value ? "有効" : "無効") + " ・ " + source(c));
-          field(group, "動作", { true: "有効", false: "無効" }, value,
-            (value) => setGroup(setting, {[setting]: value})).disabled = !custom;
-          if (custom)
-            fileButton(group, () => writeOptions(definitionOptions(setting, {[setting]: value})));
-        }
-        drawThumbs();
+        return values;
+      }
+
+      // Effective summary strip
+      const summary = el(inner, "div", { class: "summary-strip" });
+      const sumMain = el(summary, "div", { class: "summary-strip-main" });
+      el(sumMain, "span", {}, "現在の実効設定:");
+      const valDesc = Object.entries(params[t.value.mode])
+        .map(([k, [label]]) => `${label.replace(/（.+）/, "")} ${t.value[k]}${k.endsWith("ms") ? "ms" : "%"}`)
+        .join(" / ");
+      el(sumMain, "strong", {}, `${modes[t.value.mode]}（${valDesc}）`);
+      makeBadge(summary, sourceLabel(t), sourceVariant(t));
+
+      const card = el(inner, "section", { class: "card" });
+      const body = el(card, "div", { class: "card-body" });
+
+      followField(
+        body,
+        "設定の適用元",
+        custom,
+        (choice) => setGroup("timing", choice ? timingValues(mode) : {}),
+        "timing.mode",
+        "定義ファイル側の推奨値をそのまま使うか、この登録だけ上書きするかを選べます。",
+      );
+
+      const { select: modeSel } = selectField(
+        body,
+        "判定方式",
+        modes,
+        mode,
+        (value) => setGroup("timing", timingValues(value)),
+        modeHints[mode],
+      );
+      modeSel.disabled = !custom;
+
+      for (const [key, [title]] of Object.entries(params[mode])) {
+        const setting = "timing." + key;
+        const { input } = inputField(
+          body,
+          title,
+          "number",
+          timingValues(mode)[setting],
+          (value) =>
+            setGroup("timing", { ...timingValues(mode), [setting]: value }),
+        );
+        input.disabled = !custom;
+        input.min = key === "min_overlap_ms" ? 1 : 0;
+      }
+
+      if (custom) {
+        definitionFooter(card, () =>
+          writeOptions(definitionOptions("timing", timingValues(mode))),
+        );
       }
     }
+
+    /* ==================== PAGE: SHIFT & REPEAT ==================== */
+    function drawShiftPage(id, ids) {
+      const { inner } = pageFrame(
+        "シフト・反復",
+        "文字キーの連続シフト・キーリピートと、親指シフト各枠の動作を調整します。",
+        labelFor(id, ids),
+      );
+      if (!report || report.definitionError) {
+        const empty = el(inner, "section", { class: "card" });
+        el(
+          empty,
+          "div",
+          { class: "empty-state" },
+          report?.definitionError
+            ? "定義ファイルにエラーがあるため表示できません。"
+            : "配列設定を読み込んでいます…",
+        );
+        return;
+      }
+
+      const charCard = el(inner, "section", { class: "card" });
+      const charHead = el(charCard, "div", { class: "card-header" });
+      el(charHead, "h2", { class: "card-title" }, "文字キーの動作");
+      const charBody = el(charCard, "div", { class: "card-body" });
+
+      for (const [key, title, desc] of [
+        [
+          "continuous",
+          "文字キー連続シフト",
+          "シフト役の文字キーを押し続けたまま、次の文字を続けて入力できるようにします。",
+        ],
+        [
+          "repeat_assigned",
+          "割り当てのあるキーの反復",
+          "出力が定義されたキーを押し続けたときに OS リピートで連続出力します。",
+        ],
+        [
+          "repeat_unassigned",
+          "未割り当てキーの反復",
+          "配列に定義がない透過キーを押し続けたときに反復を許可します。",
+        ],
+      ]) {
+        const c = report.character[key];
+        const setting = "character." + key;
+        const value = get("override." + setting, id) || String(c.value);
+        const custom = usesIndividual(setting, id);
+        const defined = Object.hasOwn(report.definition.options, setting);
+
+        const item = el(charBody, "div", { class: "char-item" });
+        const head = el(item, "div", { class: "char-item-head" });
+        const left = el(head, "div", { class: "setting-meta" });
+        const titleEl = el(left, "div", { class: "char-item-title" }, title);
+        makeBadge(titleEl, c.value ? "有効" : "無効", c.value ? "success" : "");
+        el(left, "span", { class: "setting-hint" }, desc);
+        makeBadge(head, sourceLabel(c), sourceVariant(c));
+
+        const controls = el(item, "div", { class: "char-item-controls" });
+        const followSel = el(controls, "select", {
+          class: "select",
+          "aria-label": title + "の適用元",
+        });
+        followSel.add(new Option("定義ファイルに従う", ""));
+        followSel.add(new Option("この配列の個別設定を使う", "custom"));
+        followSel.value = custom ? "custom" : "";
+        followSel.options[0].disabled = !defined;
+        followSel.onchange = () => {
+          setGroup(setting, followSel.value ? { [setting]: value } : {});
+          check();
+        };
+
+        const valSel = el(controls, "select", {
+          class: "select",
+          "aria-label": title + "の動作",
+          disabled: !custom,
+        });
+        valSel.add(new Option("有効", "true"));
+        valSel.add(new Option("無効", "false"));
+        valSel.value = value;
+        valSel.onchange = () => {
+          setGroup(setting, { [setting]: valSel.value });
+          check();
+        };
+
+        if (custom) {
+          const writeBtn = el(
+            controls,
+            "button",
+            { class: "btn btn-sm btn-subtle" },
+            report.definition.kky ? "定義ファイルに書き込む" : ".kky として別名保存…",
+          );
+          writeBtn.onclick = () =>
+            writeOptions(definitionOptions(setting, { [setting]: value }));
+        }
+      }
+
+      el(inner, "div", { class: "section-heading" }, "親指シフト");
+      const grid = el(inner, "div", { class: "thumb-grid" });
+
+      for (const [slot, title] of Object.entries({
+        left: "左親指",
+        right: "右親指",
+        ext1: "拡張親指 1",
+        ext2: "拡張親指 2",
+      })) {
+        const card = el(grid, "section", { class: "card" });
+        const prefix = "thumb." + slot;
+        const entry = report.thumb[slot];
+        const value = entry.value;
+        const override = get("override." + prefix + ".key", id);
+        const custom = usesIndividual(prefix + ".key", id);
+
+        const head = el(card, "div", { class: "card-header" });
+        const titleEl = el(head, "h2", { class: "card-title" }, title);
+        makeBadge(
+          titleEl,
+          value.key === "none" ? "無効" : value.key,
+          value.key === "none" ? "" : "accent",
+        );
+        makeBadge(head, sourceLabel(entry), sourceVariant(entry));
+
+        const body = el(card, "div", { class: "card-body" });
+        followField(
+          body,
+          "適用元",
+          custom,
+          (choice) => setGroup(prefix, choice ? thumbValues(slot, value) : {}),
+          prefix + ".key",
+        );
+
+        if (!custom) continue;
+
+        const draft = {
+          key: override || value.key,
+          mode:
+            get("override." + prefix + ".mode", id) || value.mode || "held",
+          tap: get("override." + prefix + ".tap", id) || value.tap || "none",
+          repeat:
+            get("override." + prefix + ".repeat", id) ||
+            String(value.repeat ?? false),
+        };
+        const update = (values) =>
+          setGroup(prefix, thumbValues(slot, { ...draft, ...values }));
+        const keyNames = ["none", ...report.definition.keys];
+
+        selectField(
+          body,
+          "親指キー",
+          Object.fromEntries(
+            keyNames.map((k) => [k, k === "none" ? "無効" : k]),
+          ),
+          draft.key,
+          (key) => update({ key }),
+        );
+
+        if (draft.key !== "none") {
+          selectField(
+            body,
+            "動作モード",
+            { held: "保持", chord: "同時打鍵", prefix: "前置" },
+            draft.mode,
+            (mode) => update({ mode, tap: "none", repeat: "false" }),
+          );
+          if (draft.mode !== "prefix") {
+            selectField(
+              body,
+              "単打の出力",
+              { none: "無出力", native: "割当キー", space: "Space" },
+              draft.tap,
+              (tap) =>
+                update({
+                  tap,
+                  repeat: tap === "none" ? "false" : draft.repeat,
+                }),
+            );
+            if (draft.tap !== "none") {
+              selectField(
+                body,
+                "単打の反復",
+                { false: "無効", true: "有効" },
+                draft.repeat,
+                (repeat) => update({ repeat }),
+              );
+            }
+          }
+        }
+
+        definitionFooter(
+          card,
+          () => writeOptions(definitionOptions(prefix, thumbValues(slot, draft))),
+          "定義ファイルへ反映",
+        );
+      }
+    }
+
+    /* ==================== PAGE: STARTUP & IME ==================== */
+    function drawStartupPage() {
+      const { inner } = pageFrame(
+        "起動・IME",
+        "IME の連携方式、起動時の状態、ログイン時の自動起動、および管理ショートカットを設定します。",
+      );
+
+      // 1. General & IME card
+      const card = el(inner, "section", { class: "card" });
+      const head = el(card, "div", { class: "card-header" });
+      el(head, "h2", { class: "card-title" }, "IME 連携と起動動作");
+      const body = el(card, "div", { class: "card-body" });
+
+      selectField(
+        body,
+        "起動時の変換状態",
+        { true: "有効", false: "一時停止" },
+        get("enabled") || "true",
+        (v) => put("enabled", v),
+        "次回起動時から反映されます。",
+      );
+
+      if (!windows) {
+        selectField(
+          body,
+          "変換するタイミング",
+          { source: "日本語入力時のみ", always: "常に変換" },
+          get("ime") || "source",
+          (v) => put("ime", v),
+          "「日本語入力時のみ」は日本語の入力ソース選択中にのみキーを置換します。",
+        );
+      } else {
+        selectField(
+          body,
+          "IME へのアクセス方法",
+          {
+            auto: "自動（入力欄 → ウィンドウ）",
+            tsf: "TSF 互換（入力欄を優先）",
+            imm: "IMM（アプリのウィンドウ）",
+            always: "無視（常に変換）",
+          },
+          get("ime") === "always" ? "always" : get("ime-access") || "auto",
+          (value) => {
+            put("ime", value === "always" ? "always" : "imm");
+            if (value !== "always") put("ime-access", value);
+          },
+          "保存後にすぐ反映されます。「無視」は英数入力時にも配列を適用します。",
+        );
+      }
+
+      const startupRow = settingRow(
+        body,
+        "ログイン時の自動起動",
+        "次回の OS ログイン時から自動的に常駐を開始します。",
+      );
+      makeBadge(
+        startupRow.control,
+        startup ? "登録済み" : "未登録",
+        startup ? "success" : "",
+      );
+      const startupBtn = el(
+        startupRow.control,
+        "button",
+        { class: startup ? "btn btn-sm btn-danger" : "btn btn-sm btn-subtle" },
+        startup ? "登録を解除" : "自動起動に登録",
+      );
+      startupBtn.onclick = () => {
+        if (text !== original)
+          return message("先に設定を保存してください", "error");
+        if (
+          confirm(
+            startup
+              ? "Kikyo2 の自動起動登録を解除しますか？"
+              : "この設定ファイルで Kikyo2 を自動起動しますか？",
+          )
+        )
+          send(startup ? "disable" : "enable");
+      };
+
+      // 2. Global Shortcuts card
+      const scCard = el(inner, "section", { class: "card" });
+      const scHead = el(scCard, "div", { class: "card-header" });
+      const scHeadText = el(scHead, "div", { class: "card-header-text" });
+      el(scHeadText, "h2", { class: "card-title" }, "管理ショートカット");
+      el(
+        scHeadText,
+        "p",
+        { class: "card-subtitle" },
+        "保存後に常駐を再起動すると適用されます。空欄にすると無効になります。",
+      );
+
+      const scBody = el(scCard, "div", { class: "card-body" });
+      const example = windows ? "Ctrl+Alt+K" : "Control+Option+K";
+      for (const [key, label] of [
+        ["shortcut-settings", "設定を開く"],
+        ["shortcut-toggle", "変換を一時停止・再開"],
+        ["shortcut-next", "次の配列へ切り替え"],
+      ]) {
+        const value = get(key);
+        const normalized =
+          value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value;
+        const row = settingRow(scBody, label, "入力例: " + example);
+        const input = el(row.control, "input", {
+          type: "text",
+          class: "input shortcut-input",
+          value: normalized,
+          placeholder: "未設定",
+          spellcheck: false,
+          "aria-label": label,
+        });
+        input.oninput = () => {
+          put(key, input.value.trim());
+          $("#save").disabled = false;
+          message("未保存の変更があります（保存時に検証します）", "dirty");
+        };
+        const recordBtn = el(
+          row.control,
+          "button",
+          { class: "btn btn-sm btn-subtle" },
+          "キーを押して設定",
+        );
+        let waitingForKey = false;
+        recordBtn.onclick = () => {
+          waitingForKey = true;
+          recordBtn.textContent = "キー入力待機中…";
+          input.classList.add("recording");
+          input.focus();
+        };
+        input.onblur = () => {
+          waitingForKey = false;
+          recordBtn.textContent = "キーを押して設定";
+          input.classList.remove("recording");
+        };
+        input.onkeydown = (e) => {
+          if (!waitingForKey) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.code === "Escape") {
+            input.blur();
+            return;
+          }
+          if (
+            e.repeat ||
+            /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code)
+          )
+            return;
+          if (!e.code || e.code === "Unidentified") return;
+          input.value = [
+            e.ctrlKey && "Ctrl",
+            e.altKey && "Alt",
+            e.shiftKey && "Shift",
+            e.metaKey && "Meta",
+            e.code,
+          ]
+            .filter(Boolean)
+            .join("+");
+          input.dispatchEvent(new Event("input"));
+          input.blur();
+          check();
+        };
+        el(row.control, "button", { class: "btn btn-sm btn-ghost" }, "解除").onclick =
+          () => {
+            input.value = "";
+            input.dispatchEvent(new Event("input"));
+            check();
+          };
+      }
+    }
+
+    /* ==================== PAGE: EXCLUSIONS ==================== */
     function drawExclusions() {
-      node(main, "p", "変更を保存し、常駐を再起動すると適用されます。");
+      const { inner } = pageFrame(
+        "除外設定",
+        "指定したアプリやウィンドウが前面にある間はキー置換を無効にします。変更を保存し、常駐を再起動すると適用されます。",
+      );
       const kinds = windows
-        ? {"exclude-target":"アプリとウィンドウ", "exclude-exe":"実行ファイル",
-           "exclude-title":"タイトル", "exclude-class":"ウィンドウクラス"}
-        : {"exclude-target":"アプリとウィンドウ", "exclude-bundle":"バンドル ID",
-           "exclude-title":"タイトル"};
+        ? {
+            "exclude-target": "アプリとウィンドウ",
+            "exclude-exe": "実行ファイル",
+            "exclude-title": "タイトル",
+            "exclude-class": "ウィンドウクラス",
+          }
+        : {
+            "exclude-target": "アプリとウィンドウ",
+            "exclude-bundle": "バンドル ID",
+            "exclude-title": "タイトル",
+          };
+
       function edit(index, replacement) {
         const content = lines();
         if (index === undefined) content.splice(bounds()[1], 0, replacement);
         else if (replacement === undefined) content.splice(index, 1);
         else content[index] = replacement;
-        text = (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+        text =
+          (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
           content.join(text.includes("\r\n") ? "\r\n" : "\n");
         draw();
         check();
       }
-      const box = node(main, "section");
+
+      // 1. Registered exclusions card
+      const listCard = el(inner, "section", { class: "card" });
+      const listHead = el(listCard, "div", { class: "card-header" });
+      el(listHead, "h2", { class: "card-title" }, "登録済みの除外ルール");
+
+      const entries = [];
+      lines()
+        .slice(0, bounds()[1])
+        .forEach((line, index) => {
+          const match = line
+            .trim()
+            .match(/^(# disabled: )?(exclude-[a-z]+)=(.*)$/);
+          if (!match || !Object.hasOwn(kinds, match[2])) return;
+          const [, disabled, key, value] = match;
+          let label = value;
+          if (key === "exclude-target") {
+            try {
+              const rule = JSON.parse(value);
+              label = [rule.app, rule.title, rule.class]
+                .filter(Boolean)
+                .join("  /  ");
+            } catch {}
+          }
+          entries.push({ index, disabled: Boolean(disabled), key, value, label });
+        });
+
+      makeBadge(listHead, `${entries.length} 件`, entries.length ? "accent" : "");
+
       const editors = [];
-      lines().slice(0, bounds()[1]).forEach((line, index) => {
-        const match = line.trim().match(/^(# disabled: )?(exclude-[a-z]+)=(.*)$/);
-        if (!match || !Object.hasOwn(kinds, match[2])) return;
-        const [, disabled, key, value] = match;
-        let label = value;
-        if (key === "exclude-target") {
-          try {
-            const rule = JSON.parse(value);
-            label = [rule.app, rule.title, rule.class].filter(Boolean).join(" / ");
-          } catch {}
+      if (!entries.length) {
+        const empty = el(listCard, "div", { class: "empty-state" });
+        el(empty, "strong", {}, "除外ルールはまだ登録されていません");
+        el(
+          empty,
+          "span",
+          {},
+          "下のフォームから手動で追加するか、「3秒後の前面アプリを取得」で簡単に登録できます。",
+        );
+      } else {
+        const listBody = el(listCard, "div", { class: "card-body" });
+        for (const item of entries) {
+          const row = el(listBody, "div", {
+            class: "exclusion-item" + (item.disabled ? " is-disabled" : ""),
+          });
+          const sw = el(row, "label", { class: "switch" });
+          const toggle = el(sw, "input", {
+            type: "checkbox",
+            checked: !item.disabled,
+            "aria-label": item.label + " を有効にする",
+          });
+          el(sw, "span", { class: "switch-track" });
+          toggle.onchange = () =>
+            edit(
+              item.index,
+              (toggle.checked ? "" : "# disabled: ") +
+                item.key +
+                "=" +
+                item.value,
+            );
+
+          const info = el(row, "div", { class: "exclusion-info" });
+          const top = el(info, "div", { class: "exclusion-top" });
+          makeBadge(top, kinds[item.key]);
+          if (item.disabled) makeBadge(top, "無効", "warning");
+          el(info, "div", { class: "exclusion-value" }, item.label);
+
+          const actions = el(row, "div", { class: "exclusion-actions" });
+          const editBtn = el(actions, "button", { class: "btn btn-sm" }, "編集");
+          el(
+            actions,
+            "button",
+            { class: "btn btn-sm btn-danger" },
+            "削除",
+          ).onclick = () => edit(item.index);
+
+          editors.push({ ...item, editBtn });
         }
-        const row = node(box, "div");
-        row.className = "row";
-        const toggle = node(node(row, "label"), "input");
-        toggle.type = "checkbox";
-        toggle.checked = !disabled;
-        toggle.setAttribute("aria-label", label + " を有効にする");
-        toggle.onchange = () => edit(index, (toggle.checked ? "" : "# disabled: ") + key + "=" + value);
-        node(row, "span", kinds[key] + "　" + label);
-        node(row, "button", "削除").onclick = () => edit(index);
-        editors.push({row, index, disabled, key, value});
+      }
+
+      // 2. Add / edit form card
+      const formCard = el(inner, "section", { class: "card" });
+      const formHead = el(formCard, "div", { class: "card-header" });
+      const formTitle = el(formHead, "h2", { class: "card-title" }, "条件を追加");
+      const captureBtn = el(
+        formHead,
+        "button",
+        { class: "btn btn-sm btn-subtle" },
+        "3秒後の前面アプリを取得",
+      );
+      captureBtn.onclick = () => {
+        message("3秒以内に除外したいアプリを前面にしてください", "info");
+        window.ipc.postMessage("capture-target");
+      };
+
+      const formBody = el(formCard, "div", { class: "card-body-pad" });
+      const grid = el(formBody, "div", { class: "form-grid" });
+
+      const kindField = el(grid, "div", { class: "form-field full" });
+      el(kindField, "label", { for: "ex-kind" }, "除外条件の種類");
+      const kind = el(kindField, "select", { id: "ex-kind", class: "select" });
+      for (const [k, label] of Object.entries(kinds))
+        kind.add(new Option(label, k));
+
+      const appWrap = el(grid, "div", { class: "form-field" });
+      el(
+        appWrap,
+        "label",
+        { for: "ex-app" },
+        windows ? "実行ファイル名・パス" : "バンドル ID",
+      );
+      const app = el(appWrap, "input", {
+        id: "ex-app",
+        type: "text",
+        class: "input input-full",
+        placeholder: windows ? "例: code.exe" : "例: com.apple.Terminal",
       });
-      const form = node(main, "section");
-      node(form, "h2", "条件を追加・編集");
-      const formInputs = node(form, "div");
-      const kind = node(form, "select");
-      kind.setAttribute("aria-label", "除外条件の種類");
-      for (const [key, label] of Object.entries(kinds)) kind.add(new Option(label, key));
-      const app = field(formInputs, windows ? "実行ファイル名・パス" : "バンドル ID",
-        "text", "", () => {});
-      const title = field(formInputs, "タイトルに含む文字", "text", "", () => {});
-      const windowClass = windows ? field(formInputs, "ウィンドウクラス", "text", "", () => {}) : null;
-      for (const input of [app, title, windowClass].filter(Boolean)) input.oninput = null;
+
+      const titleWrap = el(grid, "div", { class: "form-field" });
+      el(titleWrap, "label", { for: "ex-title" }, "タイトルに含む文字");
+      const title = el(titleWrap, "input", {
+        id: "ex-title",
+        type: "text",
+        class: "input input-full",
+        placeholder: "部分一致する文字列",
+      });
+
+      let classWrap = null;
+      let windowClass = null;
+      if (windows) {
+        classWrap = el(grid, "div", { class: "form-field full" });
+        el(classWrap, "label", { for: "ex-class" }, "ウィンドウクラス");
+        windowClass = el(classWrap, "input", {
+          id: "ex-class",
+          type: "text",
+          class: "input input-full",
+          placeholder: "例: Notepad",
+        });
+      }
+
       function visibleFields() {
-        app.closest("label").hidden = ["exclude-title", "exclude-class"].includes(kind.value);
-        title.closest("label").hidden = !["exclude-title", "exclude-target"].includes(kind.value);
-        if (windowClass) windowClass.closest("label").hidden =
-          !["exclude-class", "exclude-target"].includes(kind.value);
+        appWrap.hidden = ["exclude-title", "exclude-class"].includes(kind.value);
+        titleWrap.hidden = !["exclude-title", "exclude-target"].includes(
+          kind.value,
+        );
+        if (classWrap) {
+          classWrap.hidden = !["exclude-class", "exclude-target"].includes(
+            kind.value,
+          );
+        }
       }
       kind.onchange = visibleFields;
       visibleFields();
-      let editing, wasDisabled;
-      const saveRule = node(form, "button", "追加");
-      node(form, "button", "3秒後の前面アプリを取得").onclick = () => {
-        message("3秒以内に除外したいアプリを前面にしてください");
-        window.ipc.postMessage("capture-target");
-      };
-      fillExclusion = rule => {
+
+      const formFoot = el(formCard, "div", { class: "card-footer" });
+      const formHint = el(
+        formFoot,
+        "span",
+        { class: "setting-hint", style: { marginTop: "0" } },
+        "「アプリとウィンドウ」は指定したすべての項目に一致したときのみ除外します。",
+      );
+      const formActions = el(formFoot, "div", { class: "setting-control" });
+      const cancelBtn = el(
+        formActions,
+        "button",
+        { class: "btn btn-sm", hidden: true },
+        "編集をキャンセル",
+      );
+      const saveRule = el(
+        formActions,
+        "button",
+        { class: "btn btn-sm btn-primary" },
+        "条件を追加",
+      );
+
+      let editing;
+      let wasDisabled = false;
+
+      function resetForm() {
         editing = undefined;
         wasDisabled = false;
         kind.value = "exclude-target";
-        app.value = rule.app;
+        app.value = "";
+        title.value = "";
+        if (windowClass) windowClass.value = "";
+        formTitle.textContent = "条件を追加";
+        saveRule.textContent = "条件を追加";
+        cancelBtn.hidden = true;
+        visibleFields();
+      }
+      cancelBtn.onclick = resetForm;
+
+      fillExclusion = (rule) => {
+        editing = undefined;
+        wasDisabled = false;
+        kind.value = "exclude-target";
+        app.value = rule.app || "";
         title.value = rule.title || "";
         if (windowClass) windowClass.value = rule.class || "";
-        saveRule.textContent = "追加";
+        formTitle.textContent = "取得した条件を追加";
+        saveRule.textContent = "条件を追加";
+        cancelBtn.hidden = true;
         visibleFields();
+        formCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
       };
+
       saveRule.onclick = () => {
-        const rule = {app:app.value.trim(), title:title.value.trim()};
+        const rule = { app: app.value.trim(), title: title.value.trim() };
         if (windowClass) rule.class = windowClass.value.trim();
-        const required = kind.value === "exclude-title" ? rule.title :
-          kind.value === "exclude-class" ? rule.class : rule.app;
-        if (!required) return message("条件を入力してください", true);
-        edit(editing, (wasDisabled ? "# disabled: " : "") + kind.value + "=" +
-          (kind.value === "exclude-target" ? JSON.stringify(rule) : required));
+        const required =
+          kind.value === "exclude-title"
+            ? rule.title
+            : kind.value === "exclude-class"
+              ? rule.class
+              : rule.app;
+        if (!required) return message("条件を入力してください", "error");
+        edit(
+          editing,
+          (wasDisabled ? "# disabled: " : "") +
+            kind.value +
+            "=" +
+            (kind.value === "exclude-target"
+              ? JSON.stringify(rule)
+              : required),
+        );
       };
-      for (const {row, index, disabled, key, value} of editors) {
-        const button = node(row, "button", "編集");
-        button.onclick = () => {
-          editing = index;
-          wasDisabled = disabled;
-          kind.value = key;
+
+      for (const item of editors) {
+        item.editBtn.onclick = () => {
+          editing = item.index;
+          wasDisabled = item.disabled;
+          kind.value = item.key;
           let rule = {};
           try {
-            if (key === "exclude-target") rule = JSON.parse(value);
-            else rule[key === "exclude-title" ? "title" : key === "exclude-class" ? "class" : "app"] = value;
+            if (item.key === "exclude-target") rule = JSON.parse(item.value);
+            else
+              rule[
+                item.key === "exclude-title"
+                  ? "title"
+                  : item.key === "exclude-class"
+                    ? "class"
+                    : "app"
+              ] = item.value;
           } catch {}
           app.value = rule.app || "";
           title.value = rule.title || "";
           if (windowClass) windowClass.value = rule.class || "";
           visibleFields();
+          formTitle.textContent = "条件を編集";
           saveRule.textContent = "変更を適用";
-          form.scrollIntoView({block:"nearest"});
+          cancelBtn.hidden = false;
+          formCard.scrollIntoView({ block: "nearest", behavior: "smooth" });
         };
       }
+      void formHint;
     }
-    function drawStatistics() {
-      const stats = node(main, "section");
-      node(stats, "h2", "入力統計");
-      node(stats, "button", "表示を更新").onclick = () => send("statistics-read");
-      if (!statistics) return;
-      const toggle = node(stats, "button", statistics.enabled ? "集計を停止" : "集計を開始");
-      toggle.onclick = () => send(statistics.enabled ? "statistics-disable" : "statistics-enable");
-      node(stats, "button", "JSON に書き出す").onclick = () => send("statistics-export");
-      node(stats, "button", "統計を消去").onclick = () => {
-        if (confirm("すべての配列の統計を消去しますか？")) send("statistics-clear");
-      };
-      const layouts = Object.keys(statistics.statistics);
-      if (!layouts.includes(statisticsLayout)) statisticsLayout = layouts[0] || "";
-      if (layouts.length) {
-        const select = node(stats, "select");
-        select.setAttribute("aria-label", "統計の配列");
-        for (const layout of layouts) select.add(new Option(layout, layout));
-        select.value = statisticsLayout;
-        select.onchange = () => { statisticsLayout = select.value; draw(); };
-        const record = statistics.statistics[statisticsLayout];
-        node(stats, "p", `物理キー押下 ${record.physical}　出力予定キー ${record.output}`);
-        if (record.start_date && record.last_updated_date)
-          node(stats, "small", `旧版から引き継いだ期間 ${record.start_date} 〜 ${record.last_updated_date}`);
-        const heat = node(stats, "div");
-        const rows = [
-          ["1234567890-^", 2], ["QWERTYUIOP@[", 16],
-          ["ASDFGHJKL;:]", 30], ["ZXCVBNM,./", 44],
-        ];
-        const peak = Math.max(1, ...Object.values(record.keys));
-        function tile(row, label, key) {
-          const count = record.keys[key] || 0;
-          const cell = node(row, "span", label + " " + count);
-          cell.title = "物理コード " + key + " ／ " + count + " 回";
-          cell.style.cssText = "display:inline-block;padding:.35em;margin:2px;border:1px solid #708198";
-          cell.style.background = `rgba(37, 130, 240, ${0.52 * count / peak})`;
-        }
-        const known = new Set([57]);
-        for (const [labels, first] of rows) {
-          const row = node(heat, "div");
-          [...labels].forEach((label, i) => { known.add(first + i); tile(row, label, first + i); });
-        }
-        const extra = node(heat, "div");
-        tile(extra, "Space", 57);
-        for (const key of Object.keys(record.keys))
-          if (!known.has(Number(key))) tile(extra, "0x" + Number(key).toString(16), key);
-        for (const [name, count] of Object.entries(record.legacy_keys || {}))
-          node(extra, "span", name + " " + count + "　");
-      } else node(stats, "p", "集計された打鍵がありません。");
-      const trace = node(main, "section");
-      node(trace, "h2", "打鍵診断");
-      node(trace, "p", "開始後60秒間の物理キーと判定時刻を、最新512イベントまで表示します。");
-      node(trace, "button", statistics.tracing ? "診断を停止" : "60秒間記録する").onclick =
-        () => send(statistics.tracing ? "statistics-trace-stop" : "statistics-trace-start");
-      const choices = node(trace, "label");
-      const candidates = node(choices, "input");
-      candidates.type = "checkbox";
-      node(choices, "span", "候補の判定理由を表示");
-      const log = node(trace, "textarea");
-      log.readOnly = true;
-      log.setAttribute("aria-label", "打鍵診断結果");
-      function showTrace() {
-        log.value = statistics.trace.map(e =>
-        `${(e.us / 1000).toFixed(3)} ms  ${e.event}  ${e.layout}  ${e.captured ? "捕捉" : "透過"}  出力 ${e.output}` + (e.commits || []).map(c =>
-          `　確定 [${c.keys.join("+")}] @ ${(c.at / 1000).toFixed(3)} ms`).join("")
-        + (candidates.checked ? ([...(e.candidates || []).map(c =>
-            `  ${(c.at / 1000).toFixed(3)} ms [${c.keys.join("+")}] ${c.status}`),
-            ...(e.truncated ? ["  候補表示の上限に到達"] : [])].map(line => "\n" + line).join("")) : "")
-        ).join("\n");
+
+    /* ==================== KEYBOARD HEATMAP ENGINE ==================== */
+    const EXTRA_KEY_NAMES = {
+      0x01: "Esc",
+      0x0e: "BS",
+      0x0f: "Tab",
+      0x1c: "Enter",
+      0x1d: "LCtrl",
+      0x29: "半/全",
+      0x2a: "LShift",
+      0x36: "RShift",
+      0x37: "Num*",
+      0x38: "LAlt",
+      0x39: "Space",
+      0x3a: "Caps",
+      0x3b: "F1",
+      0x3c: "F2",
+      0x3d: "F3",
+      0x3e: "F4",
+      0x3f: "F5",
+      0x40: "F6",
+      0x41: "F7",
+      0x42: "F8",
+      0x43: "F9",
+      0x44: "F10",
+      0x57: "F11",
+      0x58: "F12",
+      0x70: "かな",
+      0x73: "_",
+      0x79: "変換",
+      0x7b: "無変換",
+      0x7d: "¥",
+      0x801c: "NumEnter",
+      0x801d: "RCtrl",
+      0x8035: "Num/",
+      0x8038: "RAlt",
+      0x8047: "Home",
+      0x8048: "↑",
+      0x8049: "PgUp",
+      0x804b: "←",
+      0x804d: "→",
+      0x804f: "End",
+      0x8050: "↓",
+      0x8051: "PgDn",
+      0x8052: "Ins",
+      0x8053: "Del",
+      0x805b: "LWin",
+      0x805c: "RWin",
+      0x805d: "Menu",
+    };
+
+    function formatCompactCount(n) {
+      if (!n) return "";
+      if (n >= 1_000_000) return (n / 1_000_000).toFixed(1).replace(/\.0$/, "") + "M";
+      if (n >= 10_000) return Math.round(n / 1000) + "k";
+      if (n >= 1_000) return (n / 1000).toFixed(1).replace(/\.0$/, "") + "k";
+      return String(n);
+    }
+
+    function heatStyle(ratio, isMod) {
+      if (ratio <= 0) {
+        return {
+          bg: isMod ? "#1d2130" : "#262b3d",
+          fg: isMod ? "#8f99b6" : "#dbe2f4",
+          border: isMod ? "rgba(255,255,255,0.07)" : "rgba(255,255,255,0.11)",
+        };
       }
-      candidates.onchange = showTrace;
-      showTrace();
-      if (statistics.trace.at(-1)?.dropped)
-        node(trace, "p", "処理待ちの上限に達した記録があります。");
+      const stops = [
+        { p: 0.0, r: 36, g: 52, b: 90 },
+        { p: 0.25, r: 29, g: 100, b: 184 },
+        { p: 0.5, r: 14, g: 165, b: 164 },
+        { p: 0.78, r: 234, g: 179, b: 8 },
+        { p: 1.0, r: 239, g: 68, b: 68 },
+      ];
+      let i = 0;
+      while (i < stops.length - 2 && stops[i + 1].p < ratio) i++;
+      const a = stops[i];
+      const b = stops[i + 1];
+      const t = Math.max(0, Math.min(1, (ratio - a.p) / (b.p - a.p)));
+      const r = Math.round(a.r + (b.r - a.r) * t);
+      const g = Math.round(a.g + (b.g - a.g) * t);
+      const bl = Math.round(a.b + (b.b - a.b) * t);
+      const lum = (0.299 * r + 0.587 * g + 0.114 * bl) / 255;
+      return {
+        bg: `rgb(${r}, ${g}, ${bl})`,
+        fg: lum > 0.62 ? "#141724" : "#ffffff",
+        border:
+          lum > 0.62
+            ? "rgba(20, 23, 36, 0.22)"
+            : "rgba(255, 255, 255, 0.22)",
+      };
     }
-    tabs.forEach(
-      (tab, i) =>
-        (tab.onclick = () => {
-          tabs[page].className = "";
-          page = i;
-          tab.className = "active";
-          main.scrollTop = 0;
+
+    function buildPhysicalTemplate(mapInfo) {
+      const name = (mapInfo?.name || "JIS106/109").toUpperCase();
+      const metaLabel = windows ? "Win" : "Cmd";
+      const altLabel = windows ? "Alt" : "Opt";
+
+      if (name.includes("US101") || name.includes("US104")) {
+        return {
+          mode: "template",
+          label: mapInfo?.name || "US101/104",
+          rows: [
+            [
+              { label: "`", code: 0x29, w: 1 },
+              { label: "1", code: 0x02, w: 1 },
+              { label: "2", code: 0x03, w: 1 },
+              { label: "3", code: 0x04, w: 1 },
+              { label: "4", code: 0x05, w: 1 },
+              { label: "5", code: 0x06, w: 1 },
+              { label: "6", code: 0x07, w: 1 },
+              { label: "7", code: 0x08, w: 1 },
+              { label: "8", code: 0x09, w: 1 },
+              { label: "9", code: 0x0a, w: 1 },
+              { label: "0", code: 0x0b, w: 1 },
+              { label: "-", code: 0x0c, w: 1 },
+              { label: "=", code: 0x0d, w: 1 },
+              { label: "BS", code: 0x0e, w: 2, mod: true },
+            ],
+            [
+              { label: "Tab", code: 0x0f, w: 1.5, mod: true },
+              { label: "Q", code: 0x10, w: 1 },
+              { label: "W", code: 0x11, w: 1 },
+              { label: "E", code: 0x12, w: 1 },
+              { label: "R", code: 0x13, w: 1 },
+              { label: "T", code: 0x14, w: 1 },
+              { label: "Y", code: 0x15, w: 1 },
+              { label: "U", code: 0x16, w: 1 },
+              { label: "I", code: 0x17, w: 1 },
+              { label: "O", code: 0x18, w: 1 },
+              { label: "P", code: 0x19, w: 1 },
+              { label: "[", code: 0x1a, w: 1 },
+              { label: "]", code: 0x1b, w: 1 },
+              { label: "\\", code: 0x2b, w: 1.5 },
+            ],
+            [
+              { label: "Caps", code: 0x3a, w: 1.75, mod: true },
+              { label: "A", code: 0x1e, w: 1 },
+              { label: "S", code: 0x1f, w: 1 },
+              { label: "D", code: 0x20, w: 1 },
+              { label: "F", code: 0x21, w: 1, homing: true },
+              { label: "G", code: 0x22, w: 1 },
+              { label: "H", code: 0x23, w: 1 },
+              { label: "J", code: 0x24, w: 1, homing: true },
+              { label: "K", code: 0x25, w: 1 },
+              { label: "L", code: 0x26, w: 1 },
+              { label: ";", code: 0x27, w: 1 },
+              { label: "'", code: 0x28, w: 1 },
+              { label: "Enter", code: 0x1c, w: 2.25, mod: true },
+            ],
+            [
+              { label: "Shift", code: 0x2a, w: 2.25, mod: true },
+              { label: "Z", code: 0x2c, w: 1 },
+              { label: "X", code: 0x2d, w: 1 },
+              { label: "C", code: 0x2e, w: 1 },
+              { label: "V", code: 0x2f, w: 1 },
+              { label: "B", code: 0x30, w: 1 },
+              { label: "N", code: 0x31, w: 1 },
+              { label: "M", code: 0x32, w: 1 },
+              { label: ",", code: 0x33, w: 1 },
+              { label: ".", code: 0x34, w: 1 },
+              { label: "/", code: 0x35, w: 1 },
+              { label: "Shift", code: 0x36, w: 2.75, mod: true },
+            ],
+            [
+              { label: "Ctrl", code: 0x1d, w: 1.25, mod: true },
+              { label: metaLabel, code: 0x805b, w: 1.25, mod: true },
+              { label: altLabel, code: 0x38, w: 1.25, mod: true },
+              { label: "Space", code: 0x39, w: 6.25, thumb: true },
+              { label: altLabel, code: 0x8038, w: 1.25, mod: true },
+              { label: metaLabel, code: 0x805c, w: 1.25, mod: true },
+              { label: "Menu", code: 0x805d, w: 1.25, mod: true },
+              { label: "Ctrl", code: 0x801d, w: 1.25, mod: true },
+            ],
+          ],
+        };
+      }
+
+      if (name === "AX") {
+        const us = buildPhysicalTemplate({ name: "US101/104" });
+        us.label = "AX";
+        us.rows[4] = [
+          { label: "Ctrl", code: 0x1d, w: 1.25, mod: true },
+          { label: metaLabel, code: 0x805b, w: 1.25, mod: true },
+          { label: "無変換", code: 0x7b, w: 1.25, thumb: true },
+          { label: "Space", code: 0x39, w: 5.0, thumb: true },
+          { label: "変換", code: 0x79, w: 1.25, thumb: true },
+          { label: altLabel, code: 0x8038, w: 1.25, mod: true },
+          { label: metaLabel, code: 0x805c, w: 1.25, mod: true },
+          { label: "Menu", code: 0x805d, w: 1.25, mod: true },
+          { label: "Ctrl", code: 0x801d, w: 1.25, mod: true },
+        ];
+        return us;
+      }
+
+      if (name.includes("JIS") || !mapInfo?.matrix?.length) {
+        return {
+          mode: "template",
+          label: mapInfo?.name || "JIS106/109",
+          rows: [
+            [
+              { label: "半/全", code: 0x29, w: 1, mod: true },
+              { label: "1", code: 0x02, w: 1 },
+              { label: "2", code: 0x03, w: 1 },
+              { label: "3", code: 0x04, w: 1 },
+              { label: "4", code: 0x05, w: 1 },
+              { label: "5", code: 0x06, w: 1 },
+              { label: "6", code: 0x07, w: 1 },
+              { label: "7", code: 0x08, w: 1 },
+              { label: "8", code: 0x09, w: 1 },
+              { label: "9", code: 0x0a, w: 1 },
+              { label: "0", code: 0x0b, w: 1 },
+              { label: "-", code: 0x0c, w: 1 },
+              { label: "^", code: 0x0d, w: 1 },
+              { label: "¥", code: 0x7d, w: 1 },
+              { label: "BS", code: 0x0e, w: 1, mod: true },
+            ],
+            [
+              { label: "Tab", code: 0x0f, w: 1.5, mod: true },
+              { label: "Q", code: 0x10, w: 1 },
+              { label: "W", code: 0x11, w: 1 },
+              { label: "E", code: 0x12, w: 1 },
+              { label: "R", code: 0x13, w: 1 },
+              { label: "T", code: 0x14, w: 1 },
+              { label: "Y", code: 0x15, w: 1 },
+              { label: "U", code: 0x16, w: 1 },
+              { label: "I", code: 0x17, w: 1 },
+              { label: "O", code: 0x18, w: 1 },
+              { label: "P", code: 0x19, w: 1 },
+              { label: "@", code: 0x1a, w: 1 },
+              { label: "[", code: 0x1b, w: 1 },
+              { label: "Enter", code: 0x1c, w: 1.5, mod: true, enterPart: "top" },
+            ],
+            [
+              { label: "Caps", code: 0x3a, w: 1.75, mod: true },
+              { label: "A", code: 0x1e, w: 1 },
+              { label: "S", code: 0x1f, w: 1 },
+              { label: "D", code: 0x20, w: 1 },
+              { label: "F", code: 0x21, w: 1, homing: true },
+              { label: "G", code: 0x22, w: 1 },
+              { label: "H", code: 0x23, w: 1 },
+              { label: "J", code: 0x24, w: 1, homing: true },
+              { label: "K", code: 0x25, w: 1 },
+              { label: "L", code: 0x26, w: 1 },
+              { label: ";", code: 0x27, w: 1 },
+              { label: ":", code: 0x28, w: 1 },
+              { label: "]", code: 0x2b, w: 1 },
+              { label: "↵", code: 0x1c, w: 1.25, mod: true, enterPart: "bottom" },
+            ],
+            [
+              { label: "Shift", code: 0x2a, w: 2.25, mod: true },
+              { label: "Z", code: 0x2c, w: 1 },
+              { label: "X", code: 0x2d, w: 1 },
+              { label: "C", code: 0x2e, w: 1 },
+              { label: "V", code: 0x2f, w: 1 },
+              { label: "B", code: 0x30, w: 1 },
+              { label: "N", code: 0x31, w: 1 },
+              { label: "M", code: 0x32, w: 1 },
+              { label: ",", code: 0x33, w: 1 },
+              { label: ".", code: 0x34, w: 1 },
+              { label: "/", code: 0x35, w: 1 },
+              { label: "_", code: 0x73, w: 1 },
+              { label: "Shift", code: 0x36, w: 1.75, mod: true },
+            ],
+            [
+              { label: "Ctrl", code: 0x1d, w: 1.25, mod: true },
+              { label: metaLabel, code: 0x805b, w: 1.25, mod: true },
+              { label: altLabel, code: 0x38, w: 1.25, mod: true },
+              { label: "無変換", code: 0x7b, w: 1.25, thumb: true },
+              { label: "Space", code: 0x39, w: 4.25, thumb: true },
+              { label: "変換", code: 0x79, w: 1.25, thumb: true },
+              { label: "かな", code: 0x70, w: 1.25, mod: true },
+              { label: altLabel, code: 0x8038, w: 1.0, mod: true },
+              { label: "Menu", code: 0x805d, w: 1.0, mod: true },
+              { label: "Ctrl", code: 0x801d, w: 1.25, mod: true },
+            ],
+          ],
+        };
+      }
+
+      // Custom map fallback
+      const byRow = new Map();
+      for (const item of mapInfo.matrix) {
+        if (!byRow.has(item.row)) byRow.set(item.row, []);
+        byRow.get(item.row).push(item);
+      }
+      const rows = [...byRow.keys()]
+        .sort((a, b) => a - b)
+        .map((r) =>
+          byRow
+            .get(r)
+            .sort((a, b) => a.col - b.col)
+            .map((k) => ({
+              label: k.name.length === 1 ? k.name.toUpperCase() : k.name,
+              code: k.code,
+              w: 1,
+            })),
+        );
+      if (mapInfo.free?.length) {
+        rows.push(
+          mapInfo.free.map((k) => ({
+            label: k.name === "space" ? "Space" : k.name,
+            code: k.code,
+            w: k.name === "space" ? 4 : 1.5,
+            thumb: true,
+          })),
+        );
+      }
+      return {
+        mode: "custom",
+        label: mapInfo.name || "Custom",
+        rows,
+      };
+    }
+
+    function aggregateStatistics(records, filterKey) {
+      if (filterKey !== "__all__") return records[filterKey];
+      const merged = {
+        physical: 0,
+        output: 0,
+        keys: {},
+        legacy_keys: {},
+        start_date: null,
+        last_updated_date: null,
+      };
+      for (const rec of Object.values(records)) {
+        merged.physical += rec.physical || 0;
+        merged.output += rec.output || 0;
+        for (const [k, c] of Object.entries(rec.keys || {})) {
+          merged.keys[k] = (merged.keys[k] || 0) + c;
+        }
+        for (const [k, c] of Object.entries(rec.legacy_keys || {})) {
+          merged.legacy_keys[k] = (merged.legacy_keys[k] || 0) + c;
+        }
+        if (
+          rec.start_date &&
+          (!merged.start_date || rec.start_date < merged.start_date)
+        ) {
+          merged.start_date = rec.start_date;
+        }
+        if (
+          rec.last_updated_date &&
+          (!merged.last_updated_date ||
+            rec.last_updated_date > merged.last_updated_date)
+        ) {
+          merged.last_updated_date = rec.last_updated_date;
+        }
+      }
+      return merged;
+    }
+
+    /* ==================== PAGE: STATISTICS & TRACE ==================== */
+    function drawStatistics() {
+      const { inner } = pageFrame(
+        "統計・打鍵診断",
+        "配列ごとの打鍵傾向をキーボードヒートマップで可視化し、必要に応じて打鍵判定の詳細を診断できます。",
+        null,
+        true,
+      );
+
+      // 1. Controls Card
+      const ctrlCard = el(inner, "section", { class: "card" });
+      const bar = el(ctrlCard, "div", { class: "stats-toolbar" });
+      const left = el(bar, "div", { class: "stats-toolbar-left" });
+      const right = el(bar, "div", { class: "stats-toolbar-right" });
+
+      if (!statistics) {
+        el(left, "span", { class: "setting-hint", style: { marginTop: "0" } }, "統計データを読み込んでいます…");
+        el(right, "button", { class: "btn btn-sm" }, "表示を更新").onclick = () =>
+          send("statistics-read");
+        return;
+      }
+
+      const swWrap = el(left, "label", { class: "switch-wrap" });
+      const sw = el(swWrap, "span", { class: "switch" });
+      const enabledCb = el(sw, "input", {
+        type: "checkbox",
+        checked: Boolean(statistics.enabled),
+        "aria-label": "入力統計の集計を有効にする",
+      });
+      el(sw, "span", { class: "switch-track" });
+      el(swWrap, "span", {}, "入力統計の集計");
+      enabledCb.onchange = () =>
+        send(enabledCb.checked ? "statistics-enable" : "statistics-disable");
+
+      const statusBadge = makeBadge(
+        left,
+        statistics.enabled ? "集計中" : "停止中",
+        statistics.enabled ? "success" : "",
+      );
+      if (statistics.enabled) {
+        const dot = document.createElement("span");
+        dot.className = "badge-dot";
+        statusBadge.prepend(dot);
+      }
+
+      const layouts = Object.keys(statistics.statistics || {});
+      if (layouts.length === 1 && statisticsLayout === "__all__") {
+        statisticsLayout = layouts[0];
+      } else if (
+        statisticsLayout !== "__all__" &&
+        !layouts.includes(statisticsLayout)
+      ) {
+        statisticsLayout = layouts.length > 1 ? "__all__" : layouts[0] || "";
+      }
+
+      if (layouts.length) {
+        const sel = el(left, "select", {
+          class: "select",
+          style: { minWidth: "150px", padding: "5px 10px", fontSize: "13px" },
+          "aria-label": "統計の対象配列",
+        });
+        if (layouts.length > 1) sel.add(new Option("すべての配列（合計）", "__all__"));
+        for (const name of layouts) sel.add(new Option(name, name));
+        sel.value = statisticsLayout;
+        sel.onchange = () => {
+          statisticsLayout = sel.value;
           draw();
-          if (page === 5) send("statistics-read");
-          else check();
-        }),
-    );
+        };
+      }
+
+      el(right, "button", { class: "btn btn-sm" }, "更新").onclick = () =>
+        send("statistics-read");
+      el(right, "button", { class: "btn btn-sm btn-subtle" }, "JSON 書き出し").onclick =
+        () => send("statistics-export");
+      el(right, "button", { class: "btn btn-sm btn-danger" }, "統計を消去").onclick =
+        () => {
+          if (confirm("すべての配列の統計データを消去しますか？この操作は取り消せません。"))
+            send("statistics-clear");
+        };
+
+      // 2. KPI + Keyboard Heatmap
+      if (layouts.length) {
+        const record = aggregateStatistics(statistics.statistics, statisticsLayout);
+        const physical = record.physical || 0;
+        const output = record.output || 0;
+        const ratio = physical > 0 ? output / physical : null;
+
+        const kpiGrid = el(inner, "div", { class: "kpi-grid" });
+
+        const kpi1 = el(kpiGrid, "div", { class: "kpi-card" });
+        el(kpi1, "div", { class: "kpi-label" }, "物理キー押下");
+        el(kpi1, "div", { class: "kpi-value" }, physical.toLocaleString());
+        el(kpi1, "div", { class: "kpi-sub" }, "変換有効時の物理キー入力回数");
+
+        const kpi2 = el(kpiGrid, "div", { class: "kpi-card" });
+        el(kpi2, "div", { class: "kpi-label" }, "出力予定キー");
+        el(kpi2, "div", { class: "kpi-value" }, output.toLocaleString());
+        el(kpi2, "div", { class: "kpi-sub" }, "配列変換により生成された出力数");
+
+        const kpi3 = el(kpiGrid, "div", { class: "kpi-card highlight" });
+        el(kpi3, "div", { class: "kpi-label" }, "効率化率（出力 / 押下）");
+        el(
+          kpi3,
+          "div",
+          { class: "kpi-value" },
+          ratio != null ? ratio.toFixed(2) + "x" : "—",
+        );
+        el(
+          kpi3,
+          "div",
+          { class: "kpi-sub" },
+          ratio != null
+            ? `1打鍵あたり平均 ${ratio.toFixed(2)} キー出力`
+            : "打鍵データがありません",
+        );
+
+        // Keyboard Heatmap Card
+        const heatCard = el(inner, "section", { class: "card" });
+        const heatHead = el(heatCard, "div", { class: "card-header" });
+        const heatHeadText = el(heatHead, "div", { class: "card-header-text" });
+        el(heatHeadText, "h2", { class: "card-title" }, "キーボードヒートマップ");
+        el(
+          heatHeadText,
+          "p",
+          { class: "card-subtitle" },
+          record.start_date && record.last_updated_date
+            ? `記録期間: ${record.start_date} 〜 ${record.last_updated_date}`
+            : "各物理キーの使用頻度をキーボード配列上で可視化します。",
+        );
+
+        const heatBody = el(heatCard, "div", { class: "card-body-pad" });
+        const shell = el(heatBody, "div", { class: "kb-shell" });
+
+        const template = buildPhysicalTemplate(report?.keymapLayout);
+        const keyCounts = record.keys || {};
+        const keyValues = Object.values(keyCounts).map(Number);
+        const peak = Math.max(1, ...keyValues);
+        const totalRecorded = keyValues.reduce((a, b) => a + b, 0);
+
+        // Inspector bar
+        const inspector = el(shell, "div", { class: "kb-inspector" });
+        const inspInfo = el(inspector, "div", { class: "kb-inspector-info" });
+        const setDefaultInspector = () => {
+          inspInfo.replaceChildren();
+          el(
+            inspInfo,
+            "span",
+            {},
+            "キーにカーソルを合わせると、正確な打鍵数と全体比を表示します。",
+          );
+        };
+        setDefaultInspector();
+        el(inspector, "span", { class: "kb-map-tag" }, template.label);
+
+        const showInspector = (label, code, count) => {
+          inspInfo.replaceChildren();
+          el(inspInfo, "span", { class: "kb-inspector-key" }, label);
+          const countEl = el(inspInfo, "span", { class: "kb-inspector-num" }, count.toLocaleString() + " 回");
+          void countEl;
+          const pct = totalRecorded > 0 ? ((count / totalRecorded) * 100).toFixed(1) : "0.0";
+          el(inspInfo, "span", {}, `全体の ${pct}%`);
+          if (code != null) {
+            el(
+              inspInfo,
+              "span",
+              { style: { fontFamily: "var(--font-mono)", fontSize: "11.5px", opacity: "0.75" } },
+              "0x" + Number(code).toString(16).toUpperCase().padStart(2, "0"),
+            );
+          }
+        };
+
+        const scrollWrap = el(shell, "div", { class: "kb-board-scroll" });
+        const board = el(scrollWrap, "div", { class: "kb-board" });
+
+        const renderedCodes = new Set();
+        const enterElements = [];
+
+        template.rows.forEach((rowDef, rowIdx) => {
+          const rowEl = el(board, "div", {
+            class: template.mode === "custom" ? "kb-row-custom" : "kb-row",
+          });
+          if (template.mode === "custom") {
+            const offsets = [0, 14, 24, 38, 48];
+            if (offsets[rowIdx]) rowEl.style.paddingLeft = offsets[rowIdx] + "px";
+          }
+
+          for (const keyDef of rowDef) {
+            renderedCodes.add(keyDef.code);
+            const count = Number(keyCounts[keyDef.code] || 0);
+            const r = count > 0 ? count / peak : 0;
+            const colors = heatStyle(r, Boolean(keyDef.mod));
+
+            const cls = [
+              "kb-key",
+              template.mode === "custom" ? "is-custom" : "",
+              keyDef.mod ? "is-mod" : "",
+              keyDef.thumb ? "is-thumb" : "",
+              keyDef.homing ? "is-homing" : "",
+              keyDef.enterPart === "top" ? "is-enter-top" : "",
+              keyDef.enterPart === "bottom" ? "is-enter-bottom" : "",
+            ]
+              .filter(Boolean)
+              .join(" ");
+
+            const keyEl = el(rowEl, "div", {
+              class: cls,
+              tabindex: "0",
+              role: "img",
+              "aria-label": `${keyDef.label}: ${count.toLocaleString()} 回`,
+              title: `${keyDef.label}: ${count.toLocaleString()} 回（0x${keyDef.code.toString(16).toUpperCase()}）`,
+              style: {
+                flex: template.mode === "custom" ? (keyDef.w > 1 ? `0 0 ${Math.round(keyDef.w * 46)}px` : "0 0 46px") : `${keyDef.w} 0 0`,
+                background: colors.bg,
+                color: colors.fg,
+                borderColor: colors.border,
+              },
+            });
+
+            el(keyEl, "span", { class: "kb-key-label" }, keyDef.label);
+            if (count > 0 && keyDef.enterPart !== "bottom") {
+              el(keyEl, "span", { class: "kb-key-count" }, formatCompactCount(count));
+            }
+
+            if (keyDef.enterPart) {
+              enterElements.push(keyEl);
+            }
+
+            const onEnter = () => {
+              showInspector(keyDef.enterPart ? "Enter" : keyDef.label, keyDef.code, count);
+              if (keyDef.enterPart) {
+                for (const part of enterElements) part.classList.add("is-linked-hover");
+              }
+            };
+            const onLeave = () => {
+              setDefaultInspector();
+              if (keyDef.enterPart) {
+                for (const part of enterElements) part.classList.remove("is-linked-hover");
+              }
+            };
+            keyEl.onmouseenter = onEnter;
+            keyEl.onfocus = onEnter;
+            keyEl.onmouseleave = onLeave;
+            keyEl.onblur = onLeave;
+          }
+        });
+
+        // Legend
+        const legend = el(shell, "div", { class: "kb-legend" });
+        el(
+          legend,
+          "span",
+          {},
+          `記録キー種類: ${Object.keys(keyCounts).length} キー`,
+        );
+        const scale = el(legend, "div", { class: "kb-legend-scale" });
+        el(scale, "span", {}, "少 (0)");
+        el(scale, "div", { class: "kb-legend-bar" });
+        el(
+          scale,
+          "span",
+          {},
+          `多 (${Math.max(0, ...keyValues).toLocaleString()} 回)`,
+        );
+
+        // Extra keys & legacy keys
+        const extraCodes = Object.entries(keyCounts)
+          .filter(([code, c]) => !renderedCodes.has(Number(code)) && Number(c) > 0)
+          .sort((a, b) => Number(b[1]) - Number(a[1]));
+        const legacyEntries = Object.entries(record.legacy_keys || {}).sort(
+          (a, b) => Number(b[1]) - Number(a[1]),
+        );
+
+        if (extraCodes.length || legacyEntries.length) {
+          const extraWrap = el(shell, "div", { class: "extra-keys" });
+          el(
+            extraWrap,
+            "div",
+            { class: "extra-keys-title" },
+            "その他のキー・旧版引き継ぎキー",
+          );
+          const chipList = el(extraWrap, "div", { class: "extra-keys-list" });
+          for (const [codeStr, countVal] of extraCodes) {
+            const code = Number(codeStr);
+            const count = Number(countVal);
+            const name =
+              EXTRA_KEY_NAMES[code] ||
+              "0x" + code.toString(16).toUpperCase().padStart(2, "0");
+            const colors = heatStyle(count / peak, false);
+            const chip = el(chipList, "span", {
+              class: "extra-key-chip",
+              style: {
+                background: colors.bg,
+                color: colors.fg,
+                borderColor: colors.border,
+              },
+              title: `${name}（0x${code.toString(16).toUpperCase()}）: ${count.toLocaleString()} 回`,
+            });
+            el(chip, "span", {}, name);
+            el(chip, "span", { style: { opacity: "0.85" } }, count.toLocaleString());
+          }
+          for (const [name, countVal] of legacyEntries) {
+            const count = Number(countVal);
+            const chip = el(chipList, "span", {
+              class: "extra-key-chip",
+              style: { background: "#23283b", color: "#cbd3ea" },
+              title: `旧版データ ${name}: ${count.toLocaleString()} 回`,
+            });
+            el(chip, "span", {}, name);
+            el(chip, "span", { style: { opacity: "0.8" } }, count.toLocaleString());
+          }
+        }
+      } else {
+        const emptyCard = el(inner, "section", { class: "card" });
+        const empty = el(emptyCard, "div", { class: "empty-state" });
+        el(empty, "strong", {}, "集計された打鍵データがまだありません");
+        el(
+          empty,
+          "span",
+          {},
+          statistics.enabled
+            ? "入力を行うと自動的に記録されます。しばらく入力してから「更新」を押してください。"
+            : "上部の「入力統計の集計」をオンにすると、配列ごとの打鍵回数とヒートマップを記録できます。",
+        );
+      }
+
+      // 3. Keystroke Diagnostics Card
+      const traceCard = el(inner, "section", { class: "card" });
+      const traceHead = el(traceCard, "div", { class: "card-header" });
+      const traceHeadText = el(traceHead, "div", { class: "card-header-text" });
+      const traceTitle = el(traceHeadText, "h2", { class: "card-title" }, "打鍵診断");
+      if (statistics.tracing) {
+        const live = makeBadge(traceTitle, "記録中", "danger");
+        const dot = document.createElement("span");
+        dot.className = "badge-dot";
+        live.prepend(dot);
+      }
+      el(
+        traceHeadText,
+        "p",
+        { class: "card-subtitle" },
+        "開始後 60 秒間の物理キーと判定時刻を、最新 512 イベントまで表示します。",
+      );
+
+      const traceControls = el(traceHead, "div", { class: "setting-control" });
+      const checkWrap = el(traceControls, "label", { class: "check-inline" });
+      const candidates = el(checkWrap, "input", {
+        type: "checkbox",
+        checked: showTraceCandidates,
+      });
+      el(checkWrap, "span", {}, "候補の判定理由を表示");
+
+      el(
+        traceControls,
+        "button",
+        {
+          class: statistics.tracing
+            ? "btn btn-sm btn-danger"
+            : "btn btn-sm btn-primary",
+        },
+        statistics.tracing ? "診断を停止" : "60秒間記録する",
+      ).onclick = () =>
+        send(
+          statistics.tracing
+            ? "statistics-trace-stop"
+            : "statistics-trace-start",
+        );
+
+      const traceBody = el(traceCard, "div", { class: "card-body-pad" });
+      const log = el(traceBody, "textarea", {
+        class: "textarea textarea-trace",
+        readOnly: true,
+        "aria-label": "打鍵診断結果",
+        placeholder:
+          "「60秒間記録する」を押して実際に打鍵し、「更新」を押すと判定ログが表示されます。",
+      });
+
+      function showTrace() {
+        log.value = (statistics.trace || [])
+          .map(
+            (e) =>
+              `${(e.us / 1000).toFixed(3)} ms  ${e.event}  ${e.layout}  ${e.captured ? "捕捉" : "透過"}  出力 ${e.output}` +
+              (e.commits || [])
+                .map(
+                  (c) =>
+                    `  確定 [${c.keys.join("+")}] @ ${(c.at / 1000).toFixed(3)} ms`,
+                )
+                .join("") +
+              (candidates.checked
+                ? [
+                    ...(e.candidates || []).map(
+                      (c) =>
+                        `  ${(c.at / 1000).toFixed(3)} ms [${c.keys.join("+")}] ${c.status}`,
+                    ),
+                    ...(e.truncated ? ["  候補表示の上限に到達"] : []),
+                  ]
+                    .map((line) => "\n" + line)
+                    .join("")
+                : ""),
+          )
+          .join("\n");
+      }
+
+      candidates.onchange = () => {
+        showTraceCandidates = candidates.checked;
+        showTrace();
+      };
+      showTrace();
+
+      if (statistics.trace?.at(-1)?.dropped) {
+        el(
+          traceBody,
+          "p",
+          { class: "hint-note", style: { color: "var(--warning)" } },
+          "処理待ちの上限に達したため省略された記録があります。",
+        );
+      }
+    }
+
+    /* ==================== PAGE: ADVANCED INI ==================== */
+    function drawAdvancedPage() {
+      const { inner } = pageFrame(
+        "詳細設定 (INI)",
+        "設定ファイルを直接編集できます。除外設定や起動時の状態など一部項目は再起動後に反映されます。",
+      );
+      const card = el(inner, "section", { class: "card" });
+      const head = el(card, "div", { class: "card-header" });
+      const headText = el(head, "div", { class: "card-header-text" });
+      el(headText, "h2", { class: "card-title" }, "settings.ini");
+      el(headText, "p", { class: "card-subtitle" }, settingsPath);
+
+      const body = el(card, "div", { class: "card-body-pad" });
+      const editor = el(body, "textarea", {
+        class: "textarea textarea-ini",
+        spellcheck: false,
+        "aria-label": "設定ファイル",
+      });
+      editor.value = text;
+      editor.oninput = () => {
+        text = editor.value;
+        $("#save").disabled = false;
+        message("未保存の変更があります（保存時に内容を検証します）", "dirty");
+      };
+
+      const foot = el(card, "div", { class: "card-footer" });
+      el(
+        foot,
+        "span",
+        {
+          class: "setting-hint",
+          style: { marginTop: "0", fontFamily: "var(--font-mono)" },
+        },
+        windows
+          ? "記述例: ime=imm  /  exclude-exe=example.exe"
+          : "記述例: ime=source  /  exclude-bundle=com.example.app",
+      );
+    }
+
+    /* ==================== RENDER DISPATCHER ==================== */
+    function draw() {
+      const previousManagement = main.querySelector(".layout-management");
+      if (previousManagement) layoutManagementOpen = previousManagement.open;
+      tabs.forEach((t) => t.classList.toggle("active", t.dataset.page === page));
+      main.replaceChildren();
+
+      const id = get("active-layout");
+      const ids = currentIds();
+      updateSidebarMeta();
+
+      if (page === "layout") return drawLayoutPage(id, ids);
+      if (page === "timing") return drawTimingPage(id, ids);
+      if (page === "shift") return drawShiftPage(id, ids);
+      if (page === "startup") return drawStartupPage();
+      if (page === "exclusions") return drawExclusions();
+      if (page === "statistics") return drawStatistics();
+      if (page === "advanced") return drawAdvancedPage();
+    }
+
+    tabs.forEach((tab) => {
+      tab.onclick = () => {
+        const nextPage = tab.dataset.page;
+        if (!nextPage) return;
+        tabs.forEach((t) => t.classList.toggle("active", t === tab));
+        page = nextPage;
+        main.scrollTop = 0;
+        draw();
+        if (page === "statistics") send("statistics-read");
+        else check();
+      };
+    });
+
+    $("#power-card").onclick = () => {
+      if (residentEnabled !== null) {
+        window.ipc.postMessage("toggle-resident");
+      }
+    };
+
     $("#save").onclick = () => {
       if (!waiting) {
         waiting = true;
@@ -1112,6 +4046,7 @@
         send("save");
       }
     };
+
     $("#reload").onclick = () => {
       if (
         (!tableDirty() && original === text) ||
@@ -1119,6 +4054,7 @@
       )
         send("load");
     };
+
     send("load");
   </script>
 </html>

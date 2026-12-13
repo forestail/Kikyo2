@@ -71,7 +71,7 @@ impl Tray {
                     layout_command,
                 };
                 STATE.set(Some(state));
-                PANEL.with(|p| p.replace(path.map(|v| crate::settings::Panel(v, None))));
+                PANEL.with(|p| p.replace(path.map(crate::settings::Panel::new)));
                 let hwnd = match create_window() {
                     Ok(hwnd) => hwnd,
                     Err(error) => {
@@ -261,8 +261,11 @@ unsafe extern "system" fn window_proc(
             unsafe { PostMessageW(hwnd, WM_COMMAND, command, 0) };
         }
         WM_COMMAND if wparam == SETTINGS => PANEL.with(|p| {
+            let tray_window = hwnd as isize;
             if let Some(panel) = p.borrow_mut().as_mut()
-                && let Err(e) = panel.open()
+                && let Err(e) = panel.open(state.enabled, move || unsafe {
+                    PostMessageW(tray_window as HWND, WM_COMMAND, TOGGLE, 0);
+                })
             {
                 unsafe {
                     MessageBoxW(
@@ -281,6 +284,11 @@ unsafe extern "system" fn window_proc(
                 state.enabled = next;
                 STATE.set(Some(state));
                 Shell_NotifyIconW(NIM_MODIFY, &icon(hwnd, next));
+                PANEL.with(|p| {
+                    if let Some(panel) = p.borrow_mut().as_mut() {
+                        panel.set_enabled(next);
+                    }
+                });
             }
         },
         WM_COMMAND if matches!(wparam, RELOAD_LAYOUT | NEXT_LAYOUT) => {

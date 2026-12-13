@@ -343,6 +343,21 @@ impl Snapshot {
         self.compile_with(None, None, None, &new_jis_106())
     }
 
+    pub(crate) fn keyboard_map(&self) -> Result<KeyboardMap, String> {
+        match self {
+            Self::File { .. } => Ok(new_jis_106()),
+            Self::Mapped { map, .. } => match map {
+                MapSource::Builtin(name) if name == "ax" => Ok(new_ax()),
+                MapSource::Builtin(_) => Ok(new_us_101()),
+                MapSource::File { path, bytes } => KeyboardMap::from_bytes(bytes)
+                    .map_err(|error| format!("{}: {error}", path.display())),
+            },
+            Self::Registered { source, .. } | Self::LegacyDefaults { source, .. } => {
+                source.keyboard_map()
+            }
+        }
+    }
+
     pub(crate) fn inspect(&self) -> Result<Value, String> {
         let mut report = json!({
             "registration": null,

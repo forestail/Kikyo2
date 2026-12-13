@@ -149,7 +149,8 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
         .with_menu(Box::new(menu))
         .with_icon(Icon::from_rgba(img.into_raw(), w, h)?)
         .build()?;
-    let mut panel = Some(crate::settings::Panel(path, None));
+    let mut panel = Some(crate::settings::Panel::new(path));
+    let mut current_enabled = enabled;
     let request = crate::resident_instance::ResidentInstance::focus_request_path()?;
     let mut check = Instant::now();
     events.run(move |event, _, flow| {
@@ -159,7 +160,7 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
             check = now + Duration::from_millis(250);
             if std::fs::remove_file(&request).is_ok()
                 && let Some(panel) = &mut panel
-                && let Err(error) = panel.open()
+                && let Err(error) = panel.open(current_enabled, || println!("toggle"))
             {
                 eprintln!("{error}");
             }
@@ -169,19 +170,25 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
             match action {
                 EventCommand::Menu(e) if e.id == *settings.id() => {
                     if let Some(p) = &mut panel
-                        && let Err(err) = p.open()
+                        && let Err(err) = p.open(current_enabled, || println!("toggle"))
                     {
                         eprintln!("{err}")
                     }
                 }
                 EventCommand::Settings => {
                     if let Some(p) = &mut panel
-                        && let Err(err) = p.open()
+                        && let Err(err) = p.open(current_enabled, || println!("toggle"))
                     {
                         eprintln!("{err}")
                     }
                 }
-                EventCommand::Enabled(enabled) => toggle.set_text(label(enabled)),
+                EventCommand::Enabled(next) => {
+                    current_enabled = next;
+                    toggle.set_text(label(next));
+                    if let Some(p) = &mut panel {
+                        p.set_enabled(next);
+                    }
+                }
                 EventCommand::Menu(e) if e.id == *toggle.id() => println!("toggle"),
                 EventCommand::Menu(e) if e.id == *next.id() => println!("next"),
                 EventCommand::Menu(e) if e.id == *reload.id() => println!("reload"),

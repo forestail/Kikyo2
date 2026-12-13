@@ -81,15 +81,23 @@ pub fn default_path() -> Result<PathBuf> {
     Ok(path)
 }
 
-pub struct Panel(pub PathBuf, pub Option<Child>);
+pub struct Panel {
+    path: PathBuf,
+    child: Option<Child>,
+}
 impl Panel {
-    pub fn open(&mut self) -> Result<()> {
-        if let Some(child) = &mut self.1
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, child: None }
+    }
+
+    pub fn open(&mut self, enabled: bool, on_toggle: impl Fn() + Send + 'static) -> Result<()> {
+        use std::io::{Read, Write};
+        if let Some(child) = &mut self.child
             && child.try_wait()?.is_none()
         {
-            use std::io::Write;
             if let Some(pipe) = child.stdin.as_mut() {
-                pipe.write_all(b"F")?;
+                pipe.write_all(&[b'F', if enabled { b'E' } else { b'P' }])?;
+                pipe.flush()?;
             }
             return Ok(());
         }
@@ -98,22 +106,46 @@ impl Panel {
         {
             use std::os::windows::process::CommandExt;
             use std::process::Stdio;
-            cmd.creation_flags(0x08000000)
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
+            cmd.creation_flags(0x08000000).stderr(Stdio::null());
         }
-        self.1 = Some(
-            cmd.stdin(std::process::Stdio::piped())
-                .arg("--resident-settings")
-                .arg(&self.0)
-                .spawn()?,
-        );
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .arg("--resident-settings")
+            .arg(&self.path)
+            .spawn()?;
+        if let Some(pipe) = child.stdin.as_mut() {
+            let _ = pipe.write_all(&[if enabled { b'E' } else { b'P' }]);
+            let _ = pipe.flush();
+        }
+        if let Some(mut stdout) = child.stdout.take() {
+            std::thread::spawn(move || {
+                let mut byte = [0u8];
+                while stdout.read_exact(&mut byte).is_ok() {
+                    if byte[0] == b'T' {
+                        on_toggle();
+                    }
+                }
+            });
+        }
+        self.child = Some(child);
         Ok(())
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        use std::io::Write;
+        if let Some(child) = &mut self.child
+            && child.try_wait().ok().flatten().is_none()
+            && let Some(pipe) = child.stdin.as_mut()
+        {
+            let _ = pipe.write_all(&[if enabled { b'E' } else { b'P' }]);
+            let _ = pipe.flush();
+        }
     }
 }
 impl Drop for Panel {
     fn drop(&mut self) {
-        if let Some(child) = &mut self.1 {
+        if let Some(child) = &mut self.child {
             drop(child.stdin.take());
             let _ = child.wait();
         }
@@ -175,9 +207,41 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
 fn inspect(path: &Path, text: &str) -> Result<Value> {
     let mut snapshot = snapshot(path, text)?;
     let effective = snapshot.inspect();
+    let keymap_layout = snapshot.keyboard_map().ok().map(|map| {
+        let matrix: Vec<Value> = map
+            .matrix_entries()
+            .into_iter()
+            .map(|(pos, key, name)| {
+                json!({
+                    "row": pos.0,
+                    "col": pos.1,
+                    "code": key.0,
+                    "name": name,
+                })
+            })
+            .collect();
+        let free: Vec<Value> = map
+            .free_entries()
+            .into_iter()
+            .map(|(key, name)| {
+                json!({
+                    "code": key.0,
+                    "name": name,
+                })
+            })
+            .collect();
+        json!({
+            "name": map.name,
+            "matrix": matrix,
+            "free": free,
+        })
+    });
     let (path, bytes) = snapshot.definition();
     let mut report =
         effective.unwrap_or_else(|error| json!({"layout":{"path":path},"definitionError":error}));
+    if let Some(layout) = keymap_layout {
+        report["keymapLayout"] = layout;
+    }
     let definition = kikyo_core::legacy::decode(bytes)?;
     let DefinitionParts { table, options, .. } = split_definition(&definition, is_kky(path));
     let mut keys = report["keymapKeys"]
@@ -449,8 +513,15 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
         let control = events.create_proxy();
         std::thread::spawn(move || {
             use std::io::Read;
-            while std::io::stdin().read_exact(&mut [0]).is_ok() {
-                if control.send_event("focus".into()).is_err() {
+            let mut byte = [0u8];
+            while std::io::stdin().read_exact(&mut byte).is_ok() {
+                let event = match byte[0] {
+                    b'F' => "focus",
+                    b'E' => "resident-enabled",
+                    b'P' => "resident-paused",
+                    _ => continue,
+                };
+                if control.send_event(event.into()).is_err() {
                     return;
                 }
             }
@@ -462,11 +533,12 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     let window = WindowBuilder::new()
         .with_title("Kikyo2 設定")
         .with_window_icon(Some(Icon::from_rgba(img.into_raw(), w, h)?))
-        .with_inner_size(LogicalSize::new(888., 656.))
-        .with_min_inner_size(LogicalSize::new(610., 460.))
+        .with_inner_size(LogicalSize::new(960., 700.))
+        .with_min_inner_size(LogicalSize::new(680., 500.))
         .build(&events)?;
     let mut original = String::new();
     let mut capturing = false;
+    let mut resident_enabled: Option<bool> = None;
     let mut context = wry::WebContext::new(Some(std::env::temp_dir().join("Kikyo2-WebView")));
     let view = wry::WebViewBuilder::new_with_web_context(&mut context)
         .with_html(
@@ -495,6 +567,20 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
                 window.set_minimized(false);
                 window.set_focus();
             }
+            Event::UserEvent(msg) if msg == "resident-enabled" || msg == "resident-paused" => {
+                let enabled = msg == "resident-enabled";
+                resident_enabled = Some(enabled);
+                let response = json!({"residentEnabled": enabled});
+                let _ = view.evaluate_script(&format!("receive({response})"));
+            }
+            Event::UserEvent(msg) if msg == "toggle-resident" => {
+                if resident {
+                    use std::io::Write;
+                    let mut out = std::io::stdout().lock();
+                    let _ = out.write_all(b"T");
+                    let _ = out.flush();
+                }
+            }
             Event::UserEvent(msg) if msg == "exit" => *flow = ControlFlow::Exit,
             Event::UserEvent(msg) if msg == "capture-target" => {
                 if !capturing {
@@ -519,8 +605,13 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
                 let _ = view.evaluate_script(&format!("receive({response})"));
             }
             Event::UserEvent(msg) => {
-                let response = handle(&path, &mut original, &msg, Some(&window))
+                let mut response = handle(&path, &mut original, &msg, Some(&window))
                     .unwrap_or_else(|e| json!({"error":e.to_string()}));
+                if response.get("text").is_some()
+                    && let Some(obj) = response.as_object_mut()
+                {
+                    obj.insert("residentEnabled".into(), json!(resident_enabled));
+                }
                 let _ = view.evaluate_script(&format!("receive({response})"));
             }
             _ => (),
@@ -539,9 +630,13 @@ mod tests {
         for id in ["shingeta", "kana", "horizontal", "vertical"] {
             let text =
                 DEFAULT.replacen("active-layout=shingeta", &format!("active-layout={id}"), 1);
-            assert_eq!(
-                inspect(Path::new("settings.ini"), &text).unwrap()["registration"],
-                id
+            let report = inspect(Path::new("settings.ini"), &text).unwrap();
+            assert_eq!(report["registration"], id);
+            assert_eq!(report["keymapLayout"]["name"], "JIS106/109");
+            assert!(
+                report["keymapLayout"]["matrix"]
+                    .as_array()
+                    .is_some_and(|items| items.len() >= 48)
             );
         }
     }

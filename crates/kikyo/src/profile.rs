@@ -5,18 +5,18 @@ use std::thread;
 use std::time::Duration;
 
 use kikyo_core::legacy::{
-    Cell, Document, KeySpec, KeyStroke, Location, Modifiers, ProfileOptions, ThumbChord, ThumbMode,
-    ThumbTap, new_jis_106, physical_key,
+    Cell, Document, KeySpec, KeyStroke, KeyboardMap, Location, Modifiers, ProfileOptions,
+    ThumbChord, ThumbMode, ThumbTap, new_ax, new_jis_106, new_us_101, physical_key,
 };
 use kikyo_core::{Key, Layout, Timing};
 use serde_json::{Value, json};
 
-const DEFAULT_TIMING: Timing = Timing::Fixed {
-    max_skew: 25_000,
-    min_overlap: 5_000,
+const DEFAULT_TIMING: Timing = Timing::Overlap {
+    minimum_percent: 35,
 };
 
 pub(crate) struct Planes {
+    pub name: std::sync::Arc<str>,
     pub base: Layout<Cell>,
     pub thumbs: Vec<Thumb>,
     pub timing: Timing,
@@ -24,8 +24,7 @@ pub(crate) struct Planes {
     pub repeat_unassigned: bool,
     pub character_keys: std::collections::BTreeSet<Key>,
     pub virtual_thumbs: std::collections::BTreeSet<Key>,
-    #[cfg(windows)]
-    pub uses_kana: bool,
+    pub pinky_shifts: Vec<Thumb>,
 }
 
 pub(crate) struct Thumb {
@@ -42,6 +41,9 @@ pub(crate) struct Selection {
     file: Option<PathBuf>,
     registration: Option<(String, ProfileOptions)>,
     legacy_defaults: ProfileOptions,
+    keymap: Option<String>,
+
+    next_registration: Option<(usize, String)>,
 }
 
 type Setting<'a> = (&'a str, &'a str, Location);
@@ -108,9 +110,11 @@ impl Selection {
                             ..at
                         },
                     ));
-                } else if !entry.selection.parse(key, value).map_err(invalid)? {
+                } else if key != "display-name"
+                    && !entry.selection.parse(key, value).map_err(invalid)?
+                {
                     return Err(invalid(
-                        "expected profile, layout or override.* in a layout registration",
+                        "expected profile, layout, keymap, display-name or override.* in a layout registration",
                     ));
                 }
             } else if let Some(key) = key.strip_prefix("legacy-default.") {
@@ -153,6 +157,18 @@ impl Selection {
                 "active-layout does not refer to a registered layout",
             ));
         }
+
+        let next_registration = {
+            let current_line = registrations[active_id].header.line;
+            registrations
+                .iter()
+                .filter(|(id, _)| **id != active_id)
+                .min_by_key(|(_, entry)| {
+                    let line = entry.header.line;
+                    (line < current_line, line)
+                })
+                .map(|(id, _)| (at.line, (*id).to_owned()))
+        };
         let mut selected = Self::default();
         for (id, mut entry) in registrations {
             if entry.selection.builtin.is_none() && entry.selection.file.is_none() {
@@ -169,6 +185,11 @@ impl Selection {
             }
         }
         selected.legacy_defaults = direct.legacy_defaults;
+        selected.keymap = selected.keymap.or(direct.keymap);
+
+        {
+            selected.next_registration = next_registration;
+        }
         Ok((selected, platform))
     }
 
@@ -186,6 +207,11 @@ impl Selection {
                 Ok(true)
             }
             "layout" => Err("layout needs a path"),
+            "keymap" if !value.is_empty() && self.keymap.is_none() => {
+                self.keymap = Some(value.to_owned());
+                Ok(true)
+            }
+            "keymap" => Err("keymap needs one name or path"),
             _ => Ok(false),
         }
     }
@@ -205,7 +231,37 @@ impl Selection {
                 std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
             Snapshot::File { path, bytes }
         } else {
-            Snapshot::Builtin(self.builtin.unwrap_or(Profile::Shingeta))
+            let profile = self.builtin.unwrap_or(Profile::Shingeta);
+            let filename = profile.filename();
+            let local = config
+                .and_then(Path::parent)
+                .map(|parent| parent.join("layouts").join(filename));
+            let path = match local.filter(|path| path.is_file()) {
+                Some(path) => path,
+                None => distributed_layout(filename)?,
+            };
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            Snapshot::File { path, bytes }
+        };
+        let source = match self.keymap.as_deref() {
+            None | Some("jis106") => source,
+            Some(name @ ("us101" | "ax")) => Snapshot::Mapped {
+                source: Box::new(source),
+                map: MapSource::Builtin(name.to_owned()),
+            },
+            Some(file) => {
+                let path = config
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new("."))
+                    .join(file);
+                let bytes =
+                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                Snapshot::Mapped {
+                    source: Box::new(source),
+                    map: MapSource::File { path, bytes },
+                }
+            }
         };
         let source = match &self.registration {
             Some((id, overrides)) => Snapshot::Registered {
@@ -236,8 +292,17 @@ pub(crate) fn valid_id(id: &str) -> bool {
 }
 
 #[derive(Debug, Eq, PartialEq)]
+pub(crate) enum MapSource {
+    Builtin(String),
+    File { path: PathBuf, bytes: Vec<u8> },
+}
+
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum Snapshot {
-    Builtin(Profile),
+    Mapped {
+        source: Box<Self>,
+        map: MapSource,
+    },
     File {
         path: PathBuf,
         bytes: Vec<u8>,
@@ -256,8 +321,26 @@ pub(crate) enum Snapshot {
 }
 
 impl Snapshot {
+    pub(crate) fn definition(&mut self) -> (&Path, &mut Vec<u8>) {
+        match self {
+            Self::File { path, bytes } => (path, bytes),
+            Self::Registered { source, .. }
+            | Self::LegacyDefaults { source, .. }
+            | Self::Mapped { source, .. } => source.definition(),
+        }
+    }
+
+    pub(crate) fn compile_definition(&self) -> Result<Planes, String> {
+        match self {
+            Self::Registered { source, .. } | Self::LegacyDefaults { source, .. } => {
+                source.compile_definition()
+            }
+            _ => self.compile(),
+        }
+    }
+
     pub(crate) fn compile(&self) -> Result<Planes, String> {
-        self.compile_with(None, None, None)
+        self.compile_with(None, None, None, &new_jis_106())
     }
 
     pub(crate) fn inspect(&self) -> Result<Value, String> {
@@ -270,7 +353,7 @@ impl Snapshot {
                 "ext2": setting(json!({"key":"none"}), "default", None)
             }
         });
-        self.compile_with(None, None, Some(&mut report))?;
+        self.compile_with(None, None, Some(&mut report), &new_jis_106())?;
         Ok(report)
     }
 
@@ -279,10 +362,19 @@ impl Snapshot {
         registration: Option<(&ProfileOptions, &Path)>,
         legacy: Option<(&ProfileOptions, &Path)>,
         mut report: Option<&mut Value>,
+        map: &KeyboardMap,
     ) -> Result<Planes, String> {
-        let (path, bytes, builtin) = match self {
-            Self::Builtin(profile) => (Path::new("bundled.kky"), profile.data(), Some(*profile)),
-            Self::File { path, bytes } => (path.as_path(), bytes.as_slice(), None),
+        let (path, bytes) = match self {
+            Self::File { path, bytes } => (path.as_path(), bytes.as_slice()),
+            Self::Mapped { source, map } => {
+                let map = match map {
+                    MapSource::Builtin(name) if name == "ax" => new_ax(),
+                    MapSource::Builtin(_) => new_us_101(),
+                    MapSource::File { path, bytes } => KeyboardMap::from_bytes(bytes)
+                        .map_err(|error| format!("{}: {error}", path.display()))?,
+                };
+                return source.compile_with(registration, legacy, report, &map);
+            }
             Self::Registered {
                 source,
                 id,
@@ -292,26 +384,25 @@ impl Snapshot {
                 if let Some(report) = report.as_deref_mut() {
                     report["registration"] = json!(id);
                 }
-                return source.compile_with(Some((overrides, settings)), legacy, report);
+                return source.compile_with(Some((overrides, settings)), legacy, report, map);
             }
             Self::LegacyDefaults {
                 source,
                 options,
                 settings,
-            } => return source.compile_with(registration, Some((options, settings)), report),
+            } => return source.compile_with(registration, Some((options, settings)), report, map),
         };
-        let map = new_jis_106();
-        let document = Document::from_named_bytes(path, bytes, &map)
+        let document = Document::from_named_bytes(path, bytes, map)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         let sources = [
             registration.map(|(options, path)| (options, "registration", Some(path))),
-            Some((
-                &document.profile,
-                "layout",
-                builtin.is_none().then_some(path),
-            )),
+            Some((&document.profile, "layout", Some(path))),
             legacy.map(|(options, path)| (options, "legacy-default", Some(path))),
         ];
+        if let Some(report) = report.as_deref_mut() {
+            report["keymap"] = json!(map.name);
+            report["keymapKeys"] = json!(map.key_names().collect::<Vec<_>>());
+        }
         let options = sources
             .iter()
             .rev()
@@ -319,15 +410,9 @@ impl Snapshot {
             .fold(ProfileOptions::default(), |options, (overrides, _, _)| {
                 options.with_overrides(overrides)
             });
-        let uses_kana = match builtin {
-            Some(profile) => profile == Profile::ShingetaKana,
-            None => {
-                document.section("ローマ字シフト無し").is_none()
-                    && document.section("かなシフト無し").is_some()
-            }
-        };
-        let has_thumb = builtin.is_some_and(Profile::naginata);
-        let continuous = options.continuous.unwrap_or(has_thumb);
+        let uses_kana = document.section("ローマ字シフト無し").is_none()
+            && document.section("かなシフト無し").is_some();
+        let continuous = options.continuous.unwrap_or(false);
         let timing = options.timing.unwrap_or(DEFAULT_TIMING);
         let repeat_assigned = options.repeat_assigned.unwrap_or(true);
         let repeat_unassigned = options.repeat_unassigned.unwrap_or(true);
@@ -339,10 +424,8 @@ impl Snapshot {
                 .map_or(("default", None), |&(_, kind, path)| (kind, path))
         };
         if let Some(report) = report.as_deref_mut() {
-            report["layout"] = match builtin {
-                Some(profile) => json!({"profile": profile.name()}),
-                None => json!({"path": path.to_string_lossy()}),
-            };
+            report["layout"] = json!({"path": path, "name": document.name});
+            report["layout"]["input"] = json!(if uses_kana { "kana" } else { "romaji" });
             report["timing"] = sourced(timing_value(timing), source(&|p| p.timing.is_some()));
             report["character"] = json!({
                 "continuous": sourced(json!(continuous), source(&|p| p.continuous.is_some())),
@@ -357,7 +440,7 @@ impl Snapshot {
         };
         let compile = |section| {
             document
-                .compile(section, &map, continuous)
+                .compile(section, map, continuous)
                 .map(|compiled| compiled.layout)
                 .map_err(|error| format!("{}: {error}", path.display()))
         };
@@ -366,22 +449,6 @@ impl Snapshot {
         let mut chord_thumbs = Vec::new();
         let mut virtual_thumbs = std::collections::BTreeSet::new();
         let space = physical_key(0x39, false);
-        if has_thumb && !options.thumbs.iter().any(|thumb| thumb.slot == "left") {
-            if let Some(report) = report.as_deref_mut() {
-                report["thumb"]["left"] = setting(
-                    json!({"key":"space", "mode":"held", "tap":"space", "repeat":false}),
-                    "default",
-                    None,
-                );
-            }
-            thumbs.push(Thumb {
-                key: space,
-                mode: ThumbMode::Held,
-                tap: Some(space),
-                repeat: false,
-                plane: Some(compile("ローマ字左親指シフト")?),
-            });
-        }
         for thumb in &options.thumbs {
             let (kind, source_path) =
                 source(&|p| p.thumbs.iter().any(|entry| entry.slot == thumb.slot));
@@ -480,11 +547,7 @@ impl Snapshot {
                 return Err(at("another thumb slot already uses this key"));
             }
             let plane = document
-                .compile(
-                    &section,
-                    &map,
-                    continuous && thumb.mode != ThumbMode::Prefix,
-                )
+                .compile(&section, map, continuous && thumb.mode != ThumbMode::Prefix)
                 .map_err(|error| at(&format!("thumb plane [{section}]: {error}")))?
                 .layout;
             let tap = match thumb.tap {
@@ -541,7 +604,36 @@ impl Snapshot {
                 thumb.plane = thumb.plane.as_ref().map(add_chords).transpose()?;
             }
         }
+        let mut pinky_shifts = Vec::new();
+        let pinky_section = if uses_kana {
+            "かな小指シフト"
+        } else {
+            "ローマ字小指シフト"
+        };
+        if document.section(pinky_section).is_some() {
+            for scan in [0x2a, 0x36] {
+                let key = physical_key(scan, false);
+                if !virtual_thumbs.contains(&key) && !thumbs.iter().any(|thumb| thumb.key == key) {
+                    pinky_shifts.push(Thumb {
+                        key,
+                        mode: ThumbMode::Held,
+                        tap: None,
+                        repeat: false,
+                        plane: Some(compile(pinky_section)?),
+                    });
+                }
+            }
+        }
         Ok(Planes {
+            name: document
+                .name
+                .unwrap_or_else(|| {
+                    path.file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .into(),
             base,
             thumbs,
             timing,
@@ -549,8 +641,7 @@ impl Snapshot {
             repeat_unassigned,
             character_keys: map.matrix_keys().collect(),
             virtual_thumbs,
-            #[cfg(windows)]
-            uses_kana,
+            pinky_shifts,
         })
     }
 }
@@ -593,14 +684,6 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Shingeta => "shingeta",
-            Self::ShingetaKana => "shingeta-kana",
-            Self::NaginataHorizontal => "naginata-horizontal",
-            Self::NaginataVertical => "naginata-vertical",
-        }
-    }
     fn parse(name: &str) -> Option<Self> {
         match name {
             "shingeta" => Some(Self::Shingeta),
@@ -611,56 +694,120 @@ impl Profile {
         }
     }
 
-    fn data(self) -> &'static [u8] {
+    pub(crate) fn filename(self) -> &'static str {
         match self {
-            Self::Shingeta => include_bytes!("../../../layout/新下駄配列.kky"),
-            Self::ShingetaKana => include_bytes!("../../../layout/新下駄配列かな.kky"),
-            Self::NaginataHorizontal => {
-                include_bytes!("../../../layout/薙刀式配列v17ベスト版(JIS横書き).kky")
-            }
-            Self::NaginataVertical => {
-                include_bytes!("../../../layout/薙刀式配列v17ベスト版(JIS縦書き).kky")
-            }
+            Self::Shingeta => "新下駄配列.kky",
+            Self::ShingetaKana => "新下駄配列かな.kky",
+            Self::NaginataHorizontal => "薙刀式配列v17ベスト版(JIS横書き).kky",
+            Self::NaginataVertical => "薙刀式配列v17ベスト版(JIS縦書き).kky",
         }
-    }
-
-    fn naginata(self) -> bool {
-        matches!(self, Self::NaginataHorizontal | Self::NaginataVertical)
     }
 }
 
+#[derive(Clone, Copy)]
+enum UpdateRequest {
+    Reload,
+
+    Next,
+    Poll,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum LiveIme {
+    #[default]
+    Auto,
+    #[cfg(windows)]
+    Focused,
+    #[cfg(windows)]
+    Imm,
+    Always,
+}
+
+type LiveSelector = fn(&str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>>;
+
+#[derive(PartialEq)]
+pub(crate) struct LiveSnapshot {
+    pub layout: Snapshot,
+    pub ime: LiveIme,
+}
+impl LiveSnapshot {
+    fn read(config: &Path, text: &str, select: LiveSelector) -> Result<Self, String> {
+        let (selection, ime) =
+            select(text).map_err(|error| format!("{}: {error}", config.display()))?;
+        Ok(Self {
+            layout: selection.read(Some(config))?,
+            ime,
+        })
+    }
+    fn compile(&self) -> Result<LiveUpdate, String> {
+        Ok(LiveUpdate {
+            planes: self.layout.compile()?,
+            ime: self.ime,
+        })
+    }
+}
+pub(crate) struct LiveUpdate {
+    pub planes: Planes,
+    pub ime: LiveIme,
+}
+
 pub(crate) struct Updates {
-    // A single queued request coalesces repeated menu actions. Dropping the sender stops the watcher.
-    _reload: mpsc::SyncSender<()>,
-    ready: Receiver<Result<Planes, String>>,
+    // Dropping the sender stops the watcher without blocking the input loop.
+    _requests: mpsc::Sender<UpdateRequest>,
+    ready: Receiver<Result<LiveUpdate, String>>,
 }
 
 impl Updates {
     pub(crate) fn watch(
         config: PathBuf,
-        initial: Snapshot,
-        select: fn(&str) -> Result<Selection, Box<dyn std::error::Error>>,
+        initial: LiveSnapshot,
+        select: LiveSelector,
         wake: impl Fn() + Send + 'static,
     ) -> Self {
-        let (reload, requests) = mpsc::sync_channel(1);
+        let (send_request, requests) = mpsc::channel();
         let (tx, ready) = mpsc::channel();
         thread::spawn(move || {
+            let read_settings = || {
+                std::fs::read_to_string(&config)
+                    .map_err(|error| format!("{}: {error}", config.display()))
+            };
             let read = || {
-                let text = std::fs::read_to_string(&config)
-                    .map_err(|error| format!("{}: {error}", config.display()))?;
-                select(&text)
-                    .map_err(|error| format!("{}: {error}", config.display()))?
-                    .read(Some(&config))
+                let text = read_settings()?;
+                LiveSnapshot::read(&config, &text, select)
             };
             let mut last = Ok(initial);
             loop {
-                let forced = match requests.recv_timeout(Duration::from_millis(300)) {
-                    Ok(()) => true,
-                    Err(mpsc::RecvTimeoutError::Timeout) => false,
+                let request = match requests.recv_timeout(Duration::from_millis(300)) {
+                    Ok(request) => request,
+                    Err(mpsc::RecvTimeoutError::Timeout) => UpdateRequest::Poll,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
+
+                if matches!(request, UpdateRequest::Next) {
+                    let update = match read_settings()
+                        .and_then(|text| switch_to_next(&config, &text, select))
+                    {
+                        Ok(Some((snapshot, planes))) => {
+                            last = Ok(snapshot);
+                            Ok(planes)
+                        }
+                        Ok(None) => {
+                            eprintln!("Kikyo2: no next registered layout");
+                            continue;
+                        }
+                        Err(error) => {
+                            eprintln!("Kikyo2 layout switch: {error}");
+                            Err(error)
+                        }
+                    };
+                    if tx.send(update).is_err() {
+                        break;
+                    }
+                    wake();
+                    continue;
+                }
                 let next = read();
-                if !forced && next == last {
+                if matches!(request, UpdateRequest::Poll) && next == last {
                     continue;
                 }
                 let update = match &next {
@@ -681,20 +828,112 @@ impl Updates {
             }
         });
         Self {
-            _reload: reload,
+            _requests: send_request,
             ready,
         }
     }
 
-    #[cfg(any(windows, test))]
     pub(crate) fn request_reload(&self) {
-        // A full queue already contains a request.
-        let _ = self._reload.try_send(());
+        let _ = self._requests.send(UpdateRequest::Reload);
     }
 
-    pub(crate) fn latest(&self) -> Option<Result<Planes, String>> {
-        self.ready.try_iter().last()
+    pub(crate) fn request_next(&self) {
+        let _ = self._requests.send(UpdateRequest::Next);
     }
+
+    pub(crate) fn latest(&self) -> Option<Result<LiveUpdate, String>> {
+        let mut latest = None;
+        for update in self.ready.try_iter() {
+            // A failed request cannot supersede an accepted switch.
+            if update.is_ok() || !matches!(latest, Some(Ok(_))) {
+                latest = Some(update);
+            }
+        }
+        latest
+    }
+}
+
+fn switch_to_next(
+    config: &Path,
+    original: &str,
+    select: LiveSelector,
+) -> Result<Option<(LiveSnapshot, LiveUpdate)>, String> {
+    let (selection, _) =
+        select(original).map_err(|error| format!("{}: {error}", config.display()))?;
+    let Some((line, next_id)) = selection.next_registration else {
+        return Ok(None);
+    };
+    let start = original
+        .split_inclusive('\n')
+        .take(line - 1)
+        .map(str::len)
+        .sum();
+    let line = original[start..].lines().next().unwrap();
+    let (_, value) = line.split_once('=').unwrap();
+    let value_start = start + line.len() - value.trim_start().len();
+    let mut updated = original.to_owned();
+    updated.replace_range(value_start..value_start + value.trim().len(), &next_id);
+
+    let snapshot = LiveSnapshot::read(config, &updated, select)?;
+    let planes = snapshot.compile()?;
+    save_selection(config, original, &updated)
+        .map_err(|error| format!("{}: {error}", config.display()))?;
+    eprintln!("Kikyo2 active layout: {next_id}");
+    Ok(Some((snapshot, planes)))
+}
+
+pub(crate) fn distributed_layout(filename: &str) -> Result<PathBuf, String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    let dir = executable
+        .parent()
+        .ok_or("実行ファイルの場所を取得できません")?;
+    let candidates = [
+        dir.join("layout"),
+        dir.join("../Resources/layout"),
+        dir.join("../../layout"),
+        dir.join("../../../layout"),
+    ];
+    candidates
+        .into_iter()
+        .map(|dir| dir.join(filename))
+        .find_map(|path| path.canonicalize().ok().filter(|path| path.is_file()))
+        .ok_or_else(|| format!("配布ファイルが見つかりません。layout/{filename}"))
+}
+
+pub(crate) fn save_selection(config: &Path, original: &str, updated: &str) -> std::io::Result<()> {
+    save_file(config, original.as_bytes(), updated.as_bytes())
+}
+
+pub(crate) fn save_file(config: &Path, original: &[u8], updated: &[u8]) -> std::io::Result<()> {
+    use std::fs;
+    use std::io::{self, Write};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let target = config.canonicalize()?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    let temp = target.with_file_name(format!(
+        ".kikyo2-{}-{}.tmp",
+        std::process::id(),
+        now.as_nanos()
+    ));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)?;
+    let written = file.write_all(updated).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.and_then(|()| {
+        if fs::read(config)? != original || config.canonicalize()? != target {
+            return Err(io::Error::other("file changed since it was read"));
+        }
+        fs::rename(&temp, target)
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -725,6 +964,12 @@ mod tests {
         let alpha = snapshot("a.kky", A);
         let beta = snapshot("b.KKY", B);
         let legacy = snapshot("c.yab", A);
+        assert_eq!(
+            legacy.compile().unwrap().timing,
+            Timing::Overlap {
+                minimum_percent: 35
+            }
+        );
         let initial = alpha.compile().unwrap();
         let mut engine = Engine::new(initial.base, initial.timing, ACTIVE);
         let map = new_jis_106();
@@ -735,7 +980,7 @@ mod tests {
         for (offset, selection, expected) in [
             (0, &alpha, "xxy"),
             (200, &beta, "abxc"),
-            (400, &legacy, "xxc"),
+            (400, &legacy, "abxc"),
             (600, &alpha, "xxy"),
         ] {
             let planes = selection.compile().unwrap();
@@ -832,7 +1077,7 @@ mod tests {
         struct TestFiles(PathBuf);
         impl Drop for TestFiles {
             fn drop(&mut self) {
-                for name in ["settings.ini", "first.kky", "second.kky"] {
+                for name in ["settings.ini", "first.kky", "second.kky", "custom.txt"] {
                     let _ = std::fs::remove_file(self.0.join(name));
                 }
                 let _ = std::fs::remove_dir(&self.0);
@@ -860,12 +1105,20 @@ mod tests {
             .read(Some(&config))
             .unwrap();
         let (tx, rx) = mpsc::channel();
-        let updates = Updates::watch(config.clone(), initial, select, move || {
-            let _ = tx.send(());
-        });
+        let updates = Updates::watch(
+            config.clone(),
+            LiveSnapshot {
+                layout: initial,
+                ime: LiveIme::Auto,
+            },
+            |text| Ok((select(text)?, LiveIme::Auto)),
+            move || {
+                let _ = tx.send(());
+            },
+        );
         let next = || {
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            updates.latest().unwrap()
+            updates.latest().unwrap().map(|update| update.planes)
         };
         updates.request_reload();
         assert_eq!(
@@ -876,6 +1129,19 @@ mod tests {
             }
         );
 
+        let custom = files.0.join("custom.txt");
+        std::fs::write(&custom, "Name: different\n0,0,0x1E,1\n").unwrap();
+        std::fs::write(&config, "layout=first.kky\nkeymap=custom.txt").unwrap();
+        let planes = next().unwrap();
+        assert!(planes.character_keys.contains(&physical_key(0x1e, false)));
+        assert!(!planes.character_keys.contains(&physical_key(0x02, false)));
+
+        std::fs::write(&custom, "Name: changed\n0,0,0x30,1\n").unwrap();
+        let planes = next().unwrap();
+        assert!(planes.character_keys.contains(&physical_key(0x30, false)));
+
+        std::fs::write(&custom, "invalid map").unwrap();
+        assert!(matches!(next(), Err(error) if error.contains("custom.txt")));
         std::fs::write(&config, "layout=second.kky").unwrap();
         assert_eq!(
             next().unwrap().timing,
@@ -906,6 +1172,46 @@ mod tests {
         assert!(matches!(next(), Err(error) if error.contains("active-layout")));
         std::fs::write(&config, registry("defaults")).unwrap();
         assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
+
+        let ordered = concat!(
+            "\u{feff}# keep comment\r\n  active-layout = z-first  \r\n",
+            "[layout.z-first]\r\nprofile=shingeta\r\n",
+            "[layout.a-second]\r\nlayout=second.kky\r\n",
+            "override.timing.mode=lead\r\noverride.timing.lead_max_percent=70\r\n",
+            "[layout.m-last]\r\nlayout=first.kky",
+        );
+        std::fs::write(&config, ordered).unwrap();
+        std::fs::write(&first, ";@kikyo2 version=2").unwrap();
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
+
+        updates.request_next();
+        assert_eq!(
+            next().unwrap().timing,
+            Timing::Lead {
+                maximum_percent: 70
+            }
+        );
+        let second_active = ordered.replacen("= z-first", "= a-second", 1);
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
+        updates.request_next();
+        assert!(matches!(next(), Err(error) if error.contains("first.kky")));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
+
+        std::fs::write(&first, format!("{CELLS}{B}")).unwrap();
+        updates.request_next();
+        assert_eq!(
+            next().unwrap().timing,
+            Timing::Overlap {
+                minimum_percent: 90
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(&config).unwrap(),
+            ordered.replacen("= z-first", "= m-last", 1)
+        );
+        updates.request_next();
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), ordered);
     }
 
     #[test]
@@ -964,7 +1270,11 @@ mod tests {
         );
         assert_eq!(report["thumb"]["right"]["source"]["kind"], "default");
         assert_eq!(
-            Snapshot::Builtin(Profile::NaginataHorizontal)
+            Selection::settings("profile=naginata-horizontal")
+                .unwrap()
+                .0
+                .read(None)
+                .unwrap()
                 .inspect()
                 .unwrap()["thumb"]["left"]["value"]["key"],
             "space"

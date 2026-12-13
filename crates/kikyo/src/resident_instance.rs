@@ -17,11 +17,10 @@ impl ResidentInstance {
             Self::try_acquire(r"Local\Kikyo2.Resident.48CE9DD2-1278-4795-98F8-8AD1C441618D")?;
         #[cfg(target_os = "macos")]
         let guard = {
-            let path = std::env::home_dir()
-                .ok_or_else(|| io::Error::other("could not locate the user's home directory"))?
-                .join("Library/Application Support/Kikyo2");
-            std::fs::create_dir_all(&path)?;
-            Self::try_acquire(&path.join("resident.lock"))?
+            let path = Self::focus_request_path()?.with_file_name("resident.lock");
+            let directory = path.parent().expect("resident lock has a parent");
+            std::fs::create_dir_all(directory)?;
+            Self::try_acquire(&path)?
         };
         guard.ok_or_else(|| {
             io::Error::new(io::ErrorKind::AlreadyExists, "Kikyo2 is already running")
@@ -43,6 +42,13 @@ impl ResidentInstance {
         let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
         let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
         Ok((!exists).then_some(Self { _handle: handle }))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn focus_request_path() -> io::Result<std::path::PathBuf> {
+        Ok(std::env::home_dir()
+            .ok_or_else(|| io::Error::other("could not locate the user's home directory"))?
+            .join("Library/Application Support/Kikyo2/open-settings"))
     }
 
     #[cfg(target_os = "macos")]

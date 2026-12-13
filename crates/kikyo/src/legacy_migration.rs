@@ -78,15 +78,17 @@ fn convert(bytes: &[u8], parent: &Path) -> Result<Migration, String> {
     }
     let mut ini = String::from("# Migrated from Kikyo settings.json\n");
     let mut enabled = read_bool(root, "enabled", !root.contains_key("enabled"), &mut notes);
-    if let Some(keyboard) = root.get("keyboard_type")
-        && !keyboard
-            .as_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case("JIS106"))
-    {
-        enabled = false;
-        notes.push(format!(
-            "keyboard_type={keyboard} needs a compatible physical map; conversion starts disabled"
-        ));
+    if let Some(keyboard) = root.get("keyboard_type") {
+        match keyboard.as_str().map(str::to_ascii_lowercase).as_deref() {
+            Some("jis106") => (),
+            Some(map @ ("us101" | "ax")) => writeln!(ini, "keymap={map}").unwrap(),
+            _ => {
+                enabled = false;
+                notes.push(format!(
+                    "keyboard_type={keyboard} needs a compatible physical map; conversion starts disabled"
+                ));
+            }
+        }
     }
     if let Some(active) = selected.or_else(|| entries.first()) {
         writeln!(ini, "active-layout={}", active.id).unwrap();
@@ -122,12 +124,7 @@ fn convert(bytes: &[u8], parent: &Path) -> Result<Migration, String> {
     for entry in entries {
         writeln!(ini, "\n[layout.{}]", entry.id).unwrap();
         if let Some(label) = entry.label {
-            writeln!(
-                ini,
-                "# Previous display name {}",
-                label.replace(['\r', '\n'], " ")
-            )
-            .unwrap();
+            writeln!(ini, "display-name={}", label.replace(['\r', '\n'], " ")).unwrap();
         }
         if !entry.path.is_file() {
             notes.push(format!(
@@ -356,6 +353,32 @@ fn append_common(profile: &Map<String, Value>, ini: &mut String, notes: &mut Vec
         let value = read_bool(profile, old, default, notes);
         writeln!(ini, "legacy-default.character.{new}={value}").unwrap();
     }
+    let mut shortcuts = crate::shortcuts::Shortcuts::default();
+    for (action, old) in [
+        (crate::shortcuts::Action::Next, "switch_layout_shortcut"),
+        (crate::shortcuts::Action::Toggle, "suspend_shortcut"),
+        (crate::shortcuts::Action::Settings, "settings_shortcut"),
+    ] {
+        let Some(value) = profile.get(old) else {
+            continue;
+        };
+        let name = action.setting();
+        let result = crate::shortcuts::migrate(value).and_then(|value| {
+            if let Some(value) = &value {
+                shortcuts.parse(name, value)?;
+                if let Err(error) = shortcuts.validate() {
+                    shortcuts.parse(name, "")?;
+                    return Err(error);
+                }
+            }
+            Ok(value)
+        });
+        match result {
+            Ok(Some(value)) => writeln!(ini, "{name}={value}").unwrap(),
+            Ok(None) => (),
+            Err(reason) => notes.push(format!("profile.{old}: {reason}; omitted this shortcut")),
+        }
+    }
     for (key, value) in profile {
         let slot = match key.as_str() {
             "thumb_left" => "left",
@@ -365,7 +388,10 @@ fn append_common(profile: &Map<String, Value>, ini: &mut String, notes: &mut Vec
             "char_key_overlap_ratio"
             | "char_key_continuous"
             | "char_key_repeat_assigned"
-            | "char_key_repeat_unassigned" => continue,
+            | "char_key_repeat_unassigned"
+            | "switch_layout_shortcut"
+            | "suspend_shortcut"
+            | "settings_shortcut" => continue,
             _ => {
                 notes.push(format!("profile.{key} remains in the original settings"));
                 continue;
@@ -514,12 +540,12 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_keyboard_keeps_the_registration_and_starts_disabled() {
+    fn supported_keyboard_migrates_and_preserves_enabled() {
         let old = br#"{"last_layout_path":"example.kky","keyboard_type":"US101","enabled":true}"#;
         let migration = convert(old, Path::new(".")).unwrap();
         assert!(migration.ini.contains("active-layout=legacy-last"));
-        assert!(migration.ini.contains("enabled=false"));
-        assert!(migration.notes.iter().any(|note| note.contains("US101")));
+        assert!(migration.ini.contains("enabled=true"));
+        assert!(migration.ini.contains("keymap=us101"));
     }
 
     #[test]

@@ -16,6 +16,10 @@ const RUN_KEY: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Ru
 const ENTRY: *const u16 = w!("Kikyo2");
 const MAX_COMMAND: usize = 260;
 
+pub(crate) fn registered() -> io::Result<bool> {
+    Ok(read(RUN_KEY)?.is_some())
+}
+
 pub(crate) fn run(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error>> {
     let action = args.first().and_then(|arg| arg.to_str());
     match (action, &args[args.len().min(1)..]) {

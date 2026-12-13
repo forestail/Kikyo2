@@ -8,9 +8,10 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use std::{mem, ptr, thread};
 
-use crate::profile::{Planes, Selection, Updates};
+use crate::profile::{LiveIme, Planes, Selection, Updates};
 use crate::typing::Typing;
 use crate::windows_exclusions::{Exclusions, Rule};
+use crate::windows_tray::{NEXT_LAYOUT, RELOAD_LAYOUT, Tray};
 use kikyo_core::legacy::{KeySpec, Modifiers, physical_key};
 use kikyo_core::{Context, Input, Key};
 use windows_sys::Win32::Foundation::*;
@@ -21,12 +22,11 @@ const INJECTED_BY_KIKYO: usize = 0x4B49_4B32;
 const WM_STOP: u32 = WM_APP + 1;
 const WM_INPUT_READY: u32 = WM_APP + 2;
 const WM_SET_ENABLED: u32 = WM_APP + 3;
-const WM_RELOAD_LAYOUT: u32 = WM_APP + 4;
+const WM_LAYOUT_COMMAND: u32 = WM_APP + 4;
+const HOTKEY_BASE: i32 = 1;
 const IMC_GETOPENSTATUS: usize = 5;
 const IMC_SETOPENSTATUS: usize = 6;
 const IMC_GETCONVERSIONMODE: usize = 1;
-const IME_CMODE_KATAKANA_OR_NATIVE: usize = 3;
-const IME_CMODE_ROMAN: usize = 0x10;
 const JAPANESE: u16 = 0x0411;
 const MODIFIERS: [(u16, Key); 6] = [
     (VK_LCONTROL, physical_key(0x1d, false)),
@@ -87,8 +87,9 @@ impl Focus {
 enum Mode {
     #[default]
     Off,
-    Romaji,
-    Kana,
+    Japanese {
+        roman_flag: Option<bool>,
+    },
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
@@ -96,6 +97,7 @@ struct ForegroundSample {
     focus: Focus,
     mode: Mode,
     allowed: bool,
+    method: LiveIme,
 }
 
 type ForegroundState = Arc<RwLock<ForegroundSample>>;
@@ -119,35 +121,80 @@ fn ime_message(window: HWND, command: usize, argument: isize) -> Option<usize> {
     (sent != 0).then_some(result)
 }
 
-fn probe_ime(focus: Focus) -> Mode {
+fn probe_ime(focus: Focus, method: LiveIme) -> Mode {
     if focus.hkl as u16 != JAPANESE {
         return Mode::Off;
     }
-    let window = focus.ime_window();
-    if !ime_message(window, IMC_GETOPENSTATUS, 0).is_some_and(|open| open != 0) {
-        return Mode::Off;
+    let mut fallback = Mode::Off;
+    let unknown = Mode::Japanese { roman_flag: None };
+    let mut last_window = ptr::null_mut();
+    let targets = match method {
+        LiveIme::Auto => [focus.control, focus.foreground],
+        LiveIme::Focused => [focus.control, 0],
+        LiveIme::Imm => [focus.foreground, 0],
+        LiveIme::Always => return Mode::Off,
+    };
+    for handle in targets {
+        let hwnd = handle as HWND;
+        if hwnd.is_null() {
+            continue;
+        }
+        unsafe {
+            let context = ImmGetContext(hwnd);
+            if !context.is_null() {
+                let open = ImmGetOpenStatus(context) != 0;
+                let mut conversion = 0;
+                let known =
+                    open && ImmGetConversionStatus(context, &mut conversion, ptr::null_mut()) != 0;
+                ImmReleaseContext(hwnd, context);
+                if known {
+                    return mode_from_conversion(conversion);
+                }
+                if open {
+                    fallback = unknown;
+                }
+            }
+        }
+        let window = unsafe { ImmGetDefaultIMEWnd(hwnd) };
+        if window == last_window {
+            continue;
+        }
+        last_window = window;
+        if ime_message(window, IMC_GETOPENSTATUS, 0).is_some_and(|open| open != 0) {
+            if let Some(conversion) = ime_message(window, IMC_GETCONVERSIONMODE, 0) {
+                return mode_from_conversion(conversion as u32);
+            }
+            fallback = unknown;
+        }
     }
-    let native_kana = ime_message(window, IMC_GETCONVERSIONMODE, 0).is_some_and(|mode| {
-        mode & IME_CMODE_KATAKANA_OR_NATIVE != 0 && mode & IME_CMODE_ROMAN == 0
-    });
-    if native_kana {
-        Mode::Kana
+    fallback
+}
+
+fn mode_from_conversion(conversion: u32) -> Mode {
+    if conversion & IME_CMODE_NATIVE == 0 {
+        Mode::Off
     } else {
-        Mode::Romaji
+        Mode::Japanese {
+            roman_flag: Some(conversion & IME_CMODE_ROMAN != 0),
+        }
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ImePolicy {
-    Imm,
-    Always,
+fn monitor_method(method: &AtomicU32) -> LiveIme {
+    match method.load(Relaxed) {
+        n if n == LiveIme::Focused as u32 => LiveIme::Focused,
+        n if n == LiveIme::Imm as u32 => LiveIme::Imm,
+        n if n == LiveIme::Always as u32 => LiveIme::Always,
+        _ => LiveIme::Auto,
+    }
 }
 
 struct Settings {
     selection: Selection,
-    ime: ImePolicy,
+    ime: LiveIme,
     enabled: bool,
     exclusions: Vec<Rule>,
+    shortcuts: crate::shortcuts::Shortcuts,
 }
 
 impl Settings {
@@ -155,14 +202,26 @@ impl Settings {
         let (selection, fields) = Selection::settings(text)?;
         let mut config = Self {
             selection,
-            ime: ImePolicy::Imm,
+            ime: LiveIme::Auto,
             enabled: true,
             exclusions: Vec::new(),
+            shortcuts: crate::shortcuts::Shortcuts::default(),
         };
+        let mut always = false;
         for (key, value, at) in fields {
+            if config
+                .shortcuts
+                .parse(key, value)
+                .map_err(|error| format!("{}:{}: {error}", at.line, at.column))?
+            {
+                continue;
+            }
             match (key, value) {
-                ("ime", "imm") => config.ime = ImePolicy::Imm,
-                ("ime", "always") => config.ime = ImePolicy::Always,
+                ("ime", "imm") => always = false,
+                ("ime", "always") => always = true,
+                ("ime-access", "auto") => config.ime = LiveIme::Auto,
+                ("ime-access", "tsf") => config.ime = LiveIme::Focused,
+                ("ime-access", "imm") => config.ime = LiveIme::Imm,
                 ("enabled", "true") => config.enabled = true,
                 ("enabled", "false") => config.enabled = false,
                 ("exclude-target", value) => config.exclusions.push(
@@ -177,6 +236,10 @@ impl Settings {
                 }
             }
         }
+        if always {
+            config.ime = LiveIme::Always;
+        }
+        config.shortcuts.validate()?;
         Ok(config)
     }
 }
@@ -189,7 +252,6 @@ enum Output {
 struct Runtime {
     start: Instant,
     typing: Typing,
-    uses_kana: bool,
     context: Context,
     focus: Focus,
     mode: Mode,
@@ -211,7 +273,6 @@ impl Runtime {
         };
         Self {
             start: Instant::now(),
-            uses_kana: planes.uses_kana,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: BTreeSet::new(),
             typing: Typing::new(planes, context),
@@ -241,14 +302,7 @@ impl Runtime {
     }
 
     fn apply_context(&mut self, focus: Focus, sample: ForegroundSample, shortcut: bool) {
-        let base_mode = if self.uses_kana {
-            Mode::Kana
-        } else {
-            Mode::Romaji
-        };
-        let mode = if self.settings.ime == ImePolicy::Always {
-            base_mode
-        } else if sample.focus == focus {
+        let mode = if sample.focus == focus && sample.method == self.settings.ime {
             sample.mode
         } else {
             Mode::Off
@@ -257,7 +311,9 @@ impl Runtime {
             self.settings.exclusions.is_empty() || (sample.focus == focus && sample.allowed);
         let enabled = self.settings.enabled
             && focus.control != 0
-            && mode == base_mode
+            // Some IMEs report native input without the ROMAN bit even in romaji mode.
+            // The selected definition determines the output style.
+            && (self.settings.ime == LiveIme::Always || mode != Mode::Off)
             && !shortcut
             && allowed;
         if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
@@ -289,7 +345,6 @@ impl Runtime {
 
     fn replace(&mut self, planes: Planes) {
         self.out.clear();
-        self.uses_kana = planes.uses_kana;
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
         self.context.generation = self.context.generation.wrapping_add(1);
         self.typing.replace(planes);
@@ -347,6 +402,10 @@ impl Runtime {
         if already_captured && up {
             self.captured_modifiers.remove(&key);
             return true;
+        }
+        // Keep the physical Shift visible for undefined cells and OS shortcuts.
+        if self.typing.is_pinky_shift(key) {
+            return false;
         }
         if intercepted {
             if candidate {
@@ -411,13 +470,16 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         let event = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
         if recognize_event(event) {
             let up = matches!(wp as u32, WM_KEYUP | WM_SYSKEYUP);
-            let intercepted = STATE.with(|slot| {
-                slot.borrow_mut()
-                    .as_mut()
-                    .is_some_and(|state| state.keyboard(event, up))
+            let (intercepted, ready) = STATE.with(|slot| {
+                slot.borrow_mut().as_mut().map_or((false, false), |state| {
+                    let intercepted = state.keyboard(event, up);
+                    (intercepted, !state.out.is_empty())
+                })
             });
-            if intercepted {
+            if intercepted || ready {
                 unsafe { PostThreadMessageW(MAIN_THREAD.load(Relaxed), WM_INPUT_READY, 0, 0) };
+            }
+            if intercepted {
                 return 1;
             }
         }
@@ -475,7 +537,23 @@ fn append_text(target: &mut Vec<INPUT>, text: &str) {
     }
 }
 
-fn append_modified(target: &mut Vec<INPUT>, mods: Modifiers, vk: u16, scan: u16, ext: bool) {
+fn append_modified(
+    target: &mut Vec<INPUT>,
+    mods: Modifiers,
+    vk: u16,
+    scan: u16,
+    ext: bool,
+    explicit_shift: bool,
+) {
+    // A mapped stroke uses the table's Shift state, while native keys keep
+    // the physical state. Release and restore each held side in one batch.
+    let released = [VK_LSHIFT, VK_RSHIFT].map(|key| {
+        (explicit_shift && !mods.shift && unsafe { GetAsyncKeyState(i32::from(key)) < 0 })
+            .then_some(key)
+    });
+    for key in released.into_iter().flatten() {
+        target.push(raw_input(key, 0, false, true));
+    }
     let keys = [
         (mods.ctrl, VK_CONTROL),
         (mods.shift, VK_SHIFT),
@@ -494,6 +572,9 @@ fn append_modified(target: &mut Vec<INPUT>, mods: Modifiers, vk: u16, scan: u16,
     append_key(target, vk, scan, ext);
     for &modifier in held.iter().rev() {
         target.push(raw_input(modifier, 0, false, true));
+    }
+    for key in released.into_iter().flatten() {
+        target.push(raw_input(key, 0, false, false));
     }
 }
 
@@ -517,7 +598,7 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
     Ok(())
 }
 
-fn send_output(target: Focus, output: Vec<Output>) -> io::Result<()> {
+fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::Result<()> {
     let mut batch = Vec::new();
     for item in output {
         match item {
@@ -526,10 +607,10 @@ fn send_output(target: Focus, output: Vec<Output>) -> io::Result<()> {
                 for stroke in strokes {
                     match stroke.key {
                         KeySpec::Scancode(scan, ext) => {
-                            append_modified(&mut batch, stroke.mods, 0, scan, ext)
+                            append_modified(&mut batch, stroke.mods, 0, scan, ext, explicit_shift)
                         }
                         KeySpec::VirtualKey(vk) => {
-                            append_modified(&mut batch, stroke.mods, vk, 0, false)
+                            append_modified(&mut batch, stroke.mods, vk, 0, false, explicit_shift)
                         }
                         KeySpec::Char(c) => {
                             let value =
@@ -543,7 +624,14 @@ fn send_output(target: Focus, output: Vec<Output>) -> io::Result<()> {
                                 mods.shift |= value & 0x100 != 0;
                                 mods.ctrl |= value & 0x200 != 0;
                                 mods.alt |= value & 0x400 != 0;
-                                append_modified(&mut batch, mods, value as u16 & 0xff, 0, false);
+                                append_modified(
+                                    &mut batch,
+                                    mods,
+                                    value as u16 & 0xff,
+                                    0,
+                                    false,
+                                    explicit_shift,
+                                );
                             }
                         }
                         KeySpec::DirectString(text) => append_text(&mut batch, &text),
@@ -569,39 +657,75 @@ unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
     0
 }
 
+fn parse_live(text: &str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>> {
+    let config = Settings::parse(text)?;
+    Ok((config.selection, config.ime))
+}
+
 pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
-    Ok(Settings::parse(text)?.selection)
+    Ok(parse_live(text)?.0)
 }
 
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
         );
         return Ok(());
     }
     let (config, path) = match args.as_slice() {
-        [] => (Settings::parse("")?, None),
+        [] => {
+            let path = crate::settings::default_path()?;
+            (
+                Settings::parse(&std::fs::read_to_string(&path)?)?,
+                Some(path),
+            )
+        }
         [path] => (
             Settings::parse(&std::fs::read_to_string(Path::new(path))?)?,
             Some(PathBuf::from(path)),
         ),
         _ => return Err("expected one settings filename or --help".into()),
     };
-    let _instance = crate::resident_instance::ResidentInstance::acquire()?;
+    let _instance = match crate::resident_instance::ResidentInstance::acquire() {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && crate::windows_tray::activate() => {
+            return Ok(());
+        }
+        other => other?,
+    };
+    unsafe {
+        use windows_sys::Win32::System::Console::*;
+        let mut ids = [0; 2];
+        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 {
+            FreeConsole();
+        }
+    }
     run_config(config, path)
 }
 
 fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    let initial = config.selection.read(path.as_deref())?;
-    let planes = initial.compile()?;
-    let poll_ime = config.ime == ImePolicy::Imm;
-    let monitor_needed = poll_ime || !config.exclusions.is_empty();
+    let initial = crate::profile::LiveSnapshot {
+        layout: config.selection.read(path.as_deref())?,
+        ime: config.ime,
+    };
+    let planes = initial.layout.compile()?;
+    let method = config.ime;
+    let has_exclusions = !config.exclusions.is_empty();
+    let monitor_needed = path.is_some() || method != LiveIme::Always || has_exclusions;
     let mut exclusions = Exclusions::new(config.exclusions.clone());
     let foreground = ForegroundState::default();
     let enabled = config.enabled;
-    let runtime = Runtime::new(config, foreground.clone(), planes);
+    let mut registered = Vec::new();
+    let shortcuts: Vec<_> = config
+        .shortcuts
+        .bindings()
+        .map(|(action, shortcut)| (action, shortcut.clone()))
+        .collect();
+    let mut runtime = Runtime::new(config, foreground.clone(), planes);
+    if let Some(path) = &path {
+        runtime.typing.start_statistics(path);
+    }
     STATE.with(|slot| slot.replace(Some(runtime)));
 
     unsafe {
@@ -612,14 +736,17 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             Relaxed,
         );
         if SetConsoleCtrlHandler(Some(stop_handler), 1) == 0 {
-            return Err(io::Error::last_os_error().into());
+            let error = io::Error::last_os_error();
+            STATE.with(|slot| slot.replace(None));
+            return Err(error.into());
         }
-        let tray = crate::windows_tray::Tray::start(
+        let tray = Tray::start(
             MAIN_THREAD.load(Relaxed),
             WM_SET_ENABLED,
             WM_STOP,
             enabled,
-            path.is_some().then_some(WM_RELOAD_LAYOUT),
+            path.is_some().then_some(WM_LAYOUT_COMMAND),
+            path.clone(),
         );
         if let Err(error) = &tray {
             eprintln!("Kikyo2: could not create the notification area window: {error}");
@@ -631,19 +758,31 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             0,
         );
         if hook.is_null() {
+            let error = io::Error::last_os_error();
             SetConsoleCtrlHandler(Some(stop_handler), 0);
-            return Err(io::Error::last_os_error().into());
+            STATE.with(|slot| slot.replace(None));
+            return Err(error.into());
         }
+        let ime_method = Arc::new(AtomicU32::new(method as u32));
         let stopping = Arc::new(AtomicBool::new(false));
         let monitor = monitor_needed.then(|| {
             let stopping = stopping.clone();
+            let ime_method = ime_method.clone();
             let main_thread = MAIN_THREAD.load(Relaxed);
             thread::spawn(move || {
                 while !stopping.load(Relaxed) {
+                    let method = monitor_method(&ime_method);
+                    if method == LiveIme::Always && !has_exclusions {
+                        if let Ok(mut sample) = foreground.write() {
+                            *sample = ForegroundSample::default();
+                        }
+                        thread::sleep(Duration::from_millis(40));
+                        continue;
+                    }
                     let focus = Focus::current();
                     let allowed = exclusions.allows(focus.foreground as HWND);
-                    let mode = if poll_ime && allowed {
-                        probe_ime(focus)
+                    let mode = if allowed {
+                        probe_ime(focus, method)
                     } else {
                         Mode::Off
                     };
@@ -651,6 +790,7 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                         focus,
                         mode,
                         allowed,
+                        method,
                     };
                     if let Ok(mut sample) = foreground.write()
                         && *sample != next
@@ -664,12 +804,47 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         });
         let thread_id = MAIN_THREAD.load(Relaxed);
         let updates = path.map(|path| {
-            Updates::watch(path, initial, parse_selection, move || {
+            Updates::watch(path, initial, parse_live, move || {
                 PostThreadMessageW(thread_id, WM_NULL, 0, 0);
             })
         });
         eprintln!("Kikyo2 running. Ctrl+C to stop.");
-        let result = event_loop(updates.as_ref());
+        for (action, shortcut) in shortcuts {
+            use crate::shortcuts::Action;
+            if action == Action::Next && updates.is_none() {
+                continue;
+            }
+            let modifiers = shortcut.modifiers;
+            let flags = MOD_NOREPEAT
+                | (u32::from(modifiers.ctrl) * MOD_CONTROL)
+                | (u32::from(modifiers.alt) * MOD_ALT)
+                | (u32::from(modifiers.shift) * MOD_SHIFT)
+                | (u32::from(modifiers.win) * MOD_WIN);
+            if RegisterHotKey(
+                ptr::null_mut(),
+                HOTKEY_BASE + action as i32,
+                flags,
+                u32::from(shortcut.key),
+            ) != 0
+            {
+                registered.push(action);
+            } else {
+                eprintln!(
+                    "Kikyo2: {} cannot be registered: {}",
+                    action.setting(),
+                    io::Error::last_os_error()
+                );
+            }
+        }
+        let result = event_loop(
+            updates.as_ref(),
+            &ime_method,
+            tray.as_ref().ok(),
+            &registered,
+        );
+        for action in registered {
+            UnregisterHotKey(ptr::null_mut(), HOTKEY_BASE + action as i32);
+        }
         stopping.store(true, Relaxed);
         UnhookWindowsHookEx(hook);
         SetConsoleCtrlHandler(Some(stop_handler), 0);
@@ -693,16 +868,52 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
     }
 }
 
-fn event_loop(updates: Option<&Updates>) -> Result<(), Box<dyn std::error::Error>> {
+fn event_loop(
+    updates: Option<&Updates>,
+    ime_method: &AtomicU32,
+    tray: Option<&Tray>,
+    shortcuts: &[crate::shortcuts::Action],
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut message = unsafe { mem::zeroed::<MSG>() };
     loop {
         while unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             if matches!(message.message, WM_QUIT | WM_STOP) {
                 return Ok(());
             }
-            if message.hwnd.is_null() && message.message == WM_RELOAD_LAYOUT {
+            if message.hwnd.is_null() && message.message == WM_HOTKEY {
+                use crate::shortcuts::Action;
+                match shortcuts
+                    .iter()
+                    .find(|&&action| message.wParam == (HOTKEY_BASE + action as i32) as usize)
+                {
+                    Some(Action::Next) => {
+                        if let Some(updates) = updates {
+                            updates.request_next();
+                        }
+                    }
+                    Some(Action::Toggle) => {
+                        if !tray.is_some_and(Tray::toggle) {
+                            STATE.with(|slot| {
+                                let mut slot = slot.borrow_mut();
+                                let state = slot.as_mut().unwrap();
+                                state.set_enabled(!state.settings.enabled);
+                            });
+                        }
+                    }
+                    Some(Action::Settings) => {
+                        crate::windows_tray::activate();
+                    }
+                    _ => (),
+                }
+                continue;
+            }
+            if message.hwnd.is_null() && message.message == WM_LAYOUT_COMMAND {
                 if let Some(updates) = updates {
-                    updates.request_reload();
+                    match message.wParam {
+                        NEXT_LAYOUT => updates.request_next(),
+                        RELOAD_LAYOUT => updates.request_reload(),
+                        _ => {}
+                    }
                 }
                 continue;
             }
@@ -721,11 +932,13 @@ fn event_loop(updates: Option<&Updates>) -> Result<(), Box<dyn std::error::Error
             }
         }
         let pending = updates.and_then(Updates::latest).and_then(Result::ok);
-        let (focus, output, wait) = STATE.with(|slot| {
+        let (focus, output, wait, explicit_shift) = STATE.with(|slot| {
             let mut slot = slot.borrow_mut();
             let state = slot.as_mut().unwrap();
-            if let Some(planes) = pending {
-                state.replace(planes);
+            if let Some(update) = pending {
+                state.settings.ime = update.ime;
+                ime_method.store(update.ime as u32, Relaxed);
+                state.replace(update.planes);
             }
             state.update_context(state.shortcuts_held(None));
             state.step(Input::Clock);
@@ -735,9 +948,14 @@ fn event_loop(updates: Option<&Updates>) -> Result<(), Box<dyn std::error::Error
                     .div_ceil(1000)
                     .min(u64::from(u32::MAX - 1)) as u32
             });
-            (state.focus, mem::take(&mut state.out), wait)
+            (
+                state.focus,
+                mem::take(&mut state.out),
+                wait,
+                state.typing.has_pinky_shift(),
+            )
         });
-        if let Err(error) = send_output(focus, output) {
+        if let Err(error) = send_output(focus, output, explicit_shift) {
             // Stop intercepting if the output path no longer works.
             return Err(error.into());
         }
@@ -753,6 +971,57 @@ fn event_loop(updates: Option<&Updates>) -> Result<(), Box<dyn std::error::Error
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_ime_enables_the_selected_definition_with_or_without_the_roman_bit() {
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: JAPANESE.into(),
+        };
+        for profile in ["shingeta", "shingeta-kana"] {
+            let mut state = test_runtime(Settings::parse(&format!("profile={profile}")).unwrap());
+            for conversion in [0, IME_CMODE_NATIVE, IME_CMODE_NATIVE | IME_CMODE_ROMAN, 8] {
+                let sample = ForegroundSample {
+                    focus,
+                    mode: mode_from_conversion(conversion),
+                    allowed: true,
+                    method: LiveIme::Auto,
+                };
+                state.apply_context(focus, sample, false);
+                assert_eq!(state.context.enabled, conversion & IME_CMODE_NATIVE != 0);
+            }
+        }
+    }
+
+    #[test]
+    fn ime_access_policy_keeps_legacy_default_and_rejects_samples_from_the_previous_method() {
+        assert_eq!(parse_live("ime=imm").unwrap().1, LiveIme::Auto);
+        assert_eq!(parse_live("ime-access=imm").unwrap().1, LiveIme::Imm);
+        assert_eq!(parse_live("ime-access=tsf").unwrap().1, LiveIme::Focused);
+        assert_eq!(
+            parse_live("ime=always\nime-access=imm").unwrap().1,
+            LiveIme::Always
+        );
+        assert!(parse_live("ime-access=unknown").is_err());
+        let mut state = test_runtime(Settings::parse("ime-access=tsf").unwrap());
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: JAPANESE.into(),
+        };
+        let mut sample = ForegroundSample {
+            focus,
+            mode: mode_from_conversion(IME_CMODE_NATIVE),
+            allowed: true,
+            method: LiveIme::Auto,
+        };
+        state.apply_context(focus, sample, false);
+        assert!(!state.context.enabled);
+        sample.method = LiveIme::Focused;
+        state.apply_context(focus, sample, false);
+        assert!(state.context.enabled);
+    }
 
     fn test_runtime(settings: Settings) -> Runtime {
         let planes = settings.selection.read(None).unwrap().compile().unwrap();
@@ -799,6 +1068,7 @@ mod tests {
             focus,
             mode: Mode::Off,
             allowed: true,
+            method: LiveIme::Auto,
         };
         let mut state = test_runtime(Settings::parse("ime=always").unwrap());
         let key = physical_key(0x1e, false);
@@ -840,6 +1110,7 @@ mod tests {
             focus,
             mode: Mode::Off,
             allowed: true,
+            method: LiveIme::Auto,
         };
         state.apply_context(unknown, sample, false);
         assert!(!state.context.enabled);
@@ -909,6 +1180,23 @@ mod tests {
 
     #[test]
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_delivers_shingeta_pinky_shift() {
+        check_native_edit(
+            "profile=shingeta\nime=always",
+            "AAno",
+            &[
+                (60, &[(0x2a, false)]),
+                (60, &[(0x1e, false), (0x1e, true)]),
+                (60, &[(0x2a, true), (0x36, false)]),
+                (60, &[(0x1e, false), (0x1e, true)]),
+                (60, &[(0x36, true)]),
+                (60, &[(0x1e, false), (0x1e, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_leaves_an_excluded_window_untouched() {
         check_native_edit(
             "profile=shingeta\nime=always\nexclude-title=native smoke test",
@@ -959,7 +1247,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_recognizes_external_kky_timed_thumb_and_late_tap() {
         check_native_layout(
-            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native",
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native",
             "ba ",
             &[
                 (40, &[(0x39, false), (0x02, false)]),
@@ -1082,6 +1370,35 @@ mod tests {
                 text: config("strict"),
             }),
         );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_switches_ime_policy_without_layout_change() {
+        let initial = "active-layout=shingeta\n[layout.shingeta]\nprofile=shingeta\n";
+        let always = format!("ime=always\n{initial}");
+        for (before, after, expected) in [
+            (initial, always.as_str(), "arilyo"),
+            (always.as_str(), initial, "noao"),
+        ] {
+            let file = TempInput::new("ini", before);
+            check_native_edit_with_reload(
+                before,
+                expected,
+                &[
+                    (45, &[(0x1e, false)]),
+                    (60, &[(0x1e, true)]),
+                    (40, &[(0x1e, false), (0x18, false)]),
+                    (45, &[(0x1e, true)]),
+                    (80, &[(0x18, true)]),
+                ],
+                Some(Reload {
+                    path: file.0.clone(),
+                    before_group: 2,
+                    text: after.to_owned(),
+                }),
+            );
+        }
     }
 
     fn check_native_edit_with_reload(

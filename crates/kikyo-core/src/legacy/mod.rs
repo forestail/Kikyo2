@@ -49,7 +49,7 @@ fn error(line: usize, column: usize, message: impl Into<String>) -> ReadError {
     ReadError::Syntax(Location { line, column }, message.into())
 }
 
-fn decode(raw: &[u8]) -> Result<Cow<'_, str>, ReadError> {
+pub fn decode(raw: &[u8]) -> Result<Cow<'_, str>, ReadError> {
     if let Some((encoding, length)) = encoding_rs::Encoding::for_bom(raw) {
         return encoding
             .decode_without_bom_handling_and_without_replacement(&raw[length..])
@@ -61,6 +61,35 @@ fn decode(raw: &[u8]) -> Result<Cow<'_, str>, ReadError> {
     encoding_rs::SHIFT_JIS
         .decode_without_bom_handling_and_without_replacement(raw)
         .ok_or(ReadError::Encoding)
+}
+
+pub fn encode_edit(text: &str, original: &[u8]) -> Result<Vec<u8>, ReadError> {
+    if original.starts_with(&[0xff, 0xfe]) || original.starts_with(&[0xfe, 0xff]) {
+        let little_endian = original[0] == 0xff;
+        let mut bytes = original[..2].to_vec();
+        for unit in text.encode_utf16() {
+            bytes.extend(if little_endian {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            });
+        }
+        return Ok(bytes);
+    }
+    if std::str::from_utf8(original).is_err() {
+        let (bytes, _, errors) = encoding_rs::SHIFT_JIS.encode(text);
+        return if errors {
+            Err(ReadError::Encoding)
+        } else {
+            Ok(bytes.into_owned())
+        };
+    }
+    let mut bytes = Vec::new();
+    if original.starts_with(b"\xef\xbb\xbf") {
+        bytes.extend(b"\xef\xbb\xbf");
+    }
+    bytes.extend(text.as_bytes());
+    Ok(bytes)
 }
 
 /// Legacy Set 1 position, with bit 15 reserved for an extended input code.
@@ -105,6 +134,10 @@ impl KeyboardMap {
 
     pub fn key_named(&self, name: &str) -> Option<Key> {
         self.names.get(name).copied()
+    }
+
+    pub fn key_names(&self) -> impl Iterator<Item = &str> {
+        self.names.keys().map(String::as_str)
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReadError> {

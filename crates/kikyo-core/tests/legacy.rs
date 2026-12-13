@@ -22,10 +22,11 @@ fn root() -> PathBuf {
 #[test]
 fn all_distributed_layouts_and_maps_are_readable() {
     let map = new_jis_106();
-    let layouts = std::fs::read_dir(root().join("layout")).unwrap();
+    let bundled = include_str!("../../../scripts/release-assets.txt");
+    let layouts = bundled.lines().filter(|path| path.starts_with("layout/"));
     let mut count = 0;
-    for entry in layouts {
-        let path = entry.unwrap().path();
+    for file in layouts {
+        let path = root().join(file);
         let doc =
             Document::load(&path, &map).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         for section in &doc.sections {

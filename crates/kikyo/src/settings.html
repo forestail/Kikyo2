@@ -1,0 +1,1124 @@
+<!doctype html>
+<html lang="ja">
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:"
+  />
+  <title>Kikyo2 設定</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #f7f8fc;
+      color: #20233c;
+      font:
+        14px/1.6 "Yu Gothic UI",
+        "Hiragino Sans",
+        sans-serif;
+      display: grid;
+      grid-template-columns: 190px 1fr;
+      grid-template-rows: 1fr auto;
+      height: 100vh;
+    }
+    aside {
+      background: #fff;
+      border-right: 1px solid #e5e6ee;
+      grid-row: 1/3;
+      padding: 30px 15px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    strong {
+      display: flex;
+      align-items: center;
+      font: bold 23px system-ui;
+      gap: 10px;
+      margin: 0 9px 30px;
+    }
+    img {
+      width: 36px;
+    }
+    button,
+    input,
+    select,
+    textarea {
+      font: inherit;
+      color: inherit;
+      padding: 8px 13px;
+      border: 1px solid #d7d9e6;
+      background: white;
+      border-radius: 8px;
+      max-width: 100%;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover {
+      background: #f1f1fb;
+    }
+    button:disabled {
+      opacity: 0.55;
+      cursor: default;
+    }
+    aside button {
+      text-align: left;
+      border: none;
+      font-weight: 600;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      padding: 12px;
+    }
+    svg {
+      width: 20px;
+      height: 20px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.7;
+      stroke-linejoin: round;
+      stroke-linecap: round;
+    }
+    .active {
+      background: #eeecff;
+      color: #5244bc;
+    }
+    aside small {
+      margin: auto 10px 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      font-size: 12px;
+    }
+    aside {
+      min-height: 0;
+      overflow: auto;
+    }
+    main {
+      overflow: auto;
+      padding: 30px clamp(18px, 4vw, 48px);
+    }
+    h1 {
+      font-size: 24px;
+      margin: 0 0 4px;
+    }
+    p,
+    small {
+      color: #646b82;
+      margin: 0;
+      display: block;
+      font-size: 13px;
+    }
+    section {
+      background: white;
+      border: 1px solid #e1e4ee;
+      border-radius: 14px;
+      margin: 20px 0;
+      padding: 4px 20px;
+      box-shadow: 0 2px 5px #26316304;
+    }
+    label,
+    .row,
+    footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    label,
+    .row {
+      padding: 15px 0;
+      font-weight: 600;
+      flex-wrap: wrap;
+    }
+    label + label,
+    .row + .row {
+      border-top: 1px solid #eeeef5;
+    }
+    .layout-management {
+      border-top: 1px solid #eeeef5;
+    }
+    .layout-management summary {
+      padding: 15px 0;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    .layout-management[open] summary {
+      border-bottom: 1px solid #eeeef5;
+    }
+    input:disabled {
+      color: #686e81;
+      background: #f4f5f8;
+    }
+    input,
+    select,
+    small {
+      font-weight: 400;
+    }
+    input[type="number"] {
+      width: 105px;
+    }
+    input[type="text"],
+    textarea {
+      width: 100%;
+    }
+    footer {
+      padding: 15px 25px;
+      background: white;
+      border-top: 1px solid #e1e4ee;
+    }
+    output {
+      flex: 1;
+      font-size: 13px;
+      color: #5046ac;
+      max-height: 72px;
+      overflow: auto;
+      overflow-wrap: anywhere;
+    }
+    #save {
+      background: #574bc5;
+      color: white;
+      border: 0;
+      padding: 10px 22px;
+      font-weight: bold;
+    }
+    #save:hover {
+      background: #4536ab;
+    }
+    textarea {
+      font-family: Consolas, monospace;
+      height: 42vh;
+      margin: 18px 0;
+      resize: vertical;
+    }
+    b {
+      color: #5145b5;
+      font-size: 12px;
+    }
+    h2 {
+      font-size: 15px;
+      margin: 24px 0 -10px;
+    }
+    .error {
+      color: #af253c;
+    }
+    .definition {
+      overflow-wrap: anywhere;
+      user-select: text;
+    }
+    @media (max-width: 730px) {
+      body {
+        grid-template-columns: 148px 1fr;
+      }
+      aside {
+        padding: 22px 6px;
+      }
+      strong {
+        font-size: 19px;
+      }
+      aside button {
+        gap: 7px;
+      }
+      footer {
+        padding: 10px;
+      }
+    }
+  </style>
+  <aside>
+    <strong
+      ><img src="data:image/x-icon;base64,ICON_DATA" alt="" />Kikyo2</strong
+    >
+    <button class="active">
+      <svg viewBox="0 0 24 24">
+        <rect x="2" y="5" width="20" height="14" rx="3" />
+        <path
+          d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"
+        /></svg
+      >配列
+    </button>
+    <button>
+      <svg viewBox="0 0 24 24">
+        <circle cx="12" cy="13" r="8" />
+        <path d="M10 2h4M12 5V2M12 13l3-4" /></svg
+      >同時打鍵
+    </button>
+    <button>
+      <svg viewBox="0 0 24 24"><path d="M4 10V6h15l-3-3M20 14v4H5l3 3" /></svg
+      >シフト・反復
+    </button>
+    <button>
+      <svg viewBox="0 0 24 24">
+        <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
+        <circle cx="11" cy="7" r="2" />
+        <circle cx="16" cy="17" r="2" /></svg
+      >詳細設定
+    </button>
+    <button>
+      <svg viewBox="0 0 24 24"><path d="M12 2v9M6 5a9 9 0 1 0 12 0" /></svg
+      >起動・IME
+    </button>
+    <button>統計・打鍵診断</button>
+    <button>除外</button>
+    <small id="file"></small>
+  </aside>
+  <main></main>
+  <footer>
+    <output role="status"></output><button id="reload">再読込</button
+    ><button id="save" disabled>保存して適用</button>
+  </footer>
+  <script>
+    const $ = (s) => document.querySelector(s),
+      main = $("main"),
+      statusBox = $("output"),
+      tabs = [...document.querySelectorAll("aside button")];
+    let pending = "";
+    let startup = false;
+    let text = "",
+      original = "",
+      page = 0,
+      report,
+      windows,
+      waiting = false;
+    const send = (op) => window.ipc.postMessage(JSON.stringify({ op, text }));
+    const profiles = {
+      shingeta: "新下駄配列",
+      "shingeta-kana": "新下駄配列（かな）",
+      "naginata-horizontal": "薙刀式 v17 横書き",
+      "naginata-vertical": "薙刀式 v17 縦書き",
+    };
+    let tableDraft, tableBase, reportSelection;
+    const filename = (path) => path.split(/[\\/]/).pop();
+    const layoutName = (id) =>
+      get("display-name", id) ||
+      filename(get("layout", id)) ||
+      profiles[get("profile", id) || "shingeta"];
+    function labelFor(id, ids = []) {
+      const name = layoutName(id);
+      return ids.some((other) => other !== id && layoutName(other) === name)
+        ? name + "（" + id + "）"
+        : name;
+    }
+    function lines() {
+      return text.replace(/^\uFEFF/, "").split(/\r?\n/);
+    }
+    function bounds(id) {
+      const a = lines(),
+        start = id
+          ? a.findIndex((x) => x.trim() === "[layout." + id + "]") + 1
+          : 0;
+      let end = a.findIndex((x, i) => i >= start && x.trim().startsWith("["));
+      return [start, end < 0 ? a.length : end];
+    }
+    function get(key, id) {
+      const [s, e] = bounds(id);
+      return (
+        lines()
+          .slice(s, e)
+          .find((l) => l.split("=")[0].trim() === key)
+          ?.split("=")
+          .slice(1)
+          .join("=")
+          .trim() ?? ""
+      );
+    }
+    function put(key, value, id) {
+      const a = lines(),
+        [s, e] = bounds(id);
+      let i = a.findIndex(
+        (l, i) => i >= s && i < e && l.split("=")[0].trim() === key,
+      );
+      if (i >= 0) a.splice(i, 1);
+      else {
+        i = e;
+        while (i > s && !a[i - 1].trim()) i--;
+      }
+      if (value !== "") a.splice(i, 0, key + "=" + value);
+      text =
+        (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+        a.join(text.includes("\r\n") ? "\r\n" : "\n");
+    }
+    function registered() {
+      let id = get("active-layout");
+      if (!id) {
+        const file = get("layout"),
+          profile = get("profile") || "shingeta";
+        put("layout", "");
+        put("profile", "");
+        id = "default";
+        put("active-layout", id);
+        text +=
+          "\n[layout.default]\n" +
+          (file ? "layout=" + file : "profile=" + profile) +
+          "\n";
+      }
+      return id;
+    }
+    function requestClose() {
+      if ((!tableDirty() && original === text) || confirm("未保存の変更を破棄して閉じますか？"))
+        window.ipc.postMessage("exit");
+    }
+    function message(msg, error = false) {
+      statusBox.textContent = msg;
+      statusBox.className = error ? "error" : "";
+    }
+    function check() {
+      message("確認中…");
+      $("#save").disabled = true;
+      if (reportSelection !== selectionKey()) report = undefined;
+      send("preview");
+    }
+    function selectionKey() {
+      const id = get("active-layout");
+      return JSON.stringify([id, get("layout", id), get("profile", id)]);
+    }
+    function tableDirty() {
+      return tableBase && tableDraft !== tableBase.table;
+    }
+    function discardTable() {
+      if (tableDirty() && !confirm("未保存の配列表の変更を破棄しますか？")) return false;
+      tableBase = undefined;
+      return true;
+    }
+    let statistics, statisticsLayout = "", fillExclusion;
+    function receive(r) {
+      if (r.target) {
+        if (page === 6) fillExclusion?.(r.target);
+        message("取得した条件を確認し、追加してください");
+        return;
+      }
+      if ("statistics" in r) {
+        statistics = r;
+        if (r.export) message("書き出し先 " + r.export);
+        if (page === 5) draw();
+        return;
+      }
+      waiting = false;
+      if ("file" in r) {
+        if (r.file) {
+          let id = get("active-layout");
+          if (r.add) {
+            const existing = registered();
+            const ids = new Set(lines().map((line) => line.trim()));
+            let number = 1;
+            do {
+              id = "file-" + number++;
+            } while (id === existing || ids.has("[layout." + id + "]"));
+            text += "\n[layout." + id + "]\nlayout=" + r.file + "\n";
+            put("active-layout", id);
+          }
+          put("profile", "", id);
+          put("layout", r.file, id);
+          tableBase = undefined;
+          check();
+          draw();
+        } else draw();
+        return;
+      }
+      if ("startup" in r) {
+        startup = r.startup;
+        if (!("text" in r)) {
+          draw();
+          message("登録状態を更新しました");
+          return;
+        }
+      }
+      if (r.error) {
+        message(r.error, true);
+        $("#save").disabled = original === text;
+        if (page !== 3 && page !== 6) draw();
+        return;
+      }
+      if ("text" in r) {
+        tableBase = undefined;
+        text = original = r.text;
+        windows = r.windows;
+        $("#file").title = r.path;
+        $("#file").textContent = r.path.split(/[\\/]/).pop();
+        check();
+        draw();
+        return;
+      }
+      report = r.report;
+      reportSelection = selectionKey();
+      const current = report.definition;
+      if (!tableBase || tableBase.path !== report.layout.path || r.definitionSaved || !tableDirty()) {
+        tableBase = {...current, path: report.layout.path};
+        tableDraft = current.table;
+      }
+      if (r.saved) original = pending;
+      $("#save").disabled = original === text;
+      message(
+        report.definitionError ?? (r.definitionSaved
+          ? "定義ファイルに保存しました"
+          : r.saved
+          ? "保存しました"
+          : original !== text
+            ? "未保存の変更があります"
+            : ""), Boolean(report.definitionError),
+      );
+      if (page !== 3 && page !== 6) draw();
+    }
+    function node(parent, tag, content) {
+      let el = document.createElement(tag);
+      parent.append(el);
+      if (content != null) el.textContent = content;
+      return el;
+    }
+    function field(box, title, options, value, change, hint) {
+      let label = node(box, "label"),
+        span = node(label, "span", title);
+      if (hint) node(span, "small", hint);
+      let el = node(label, typeof options === "string" ? "input" : "select");
+      if (el.tagName === "SELECT")
+        for (let [v, name] of Object.entries(options))
+          el.add(new Option(name, v));
+      else el.type = options;
+      el.value = value;
+      if (el.tagName === "INPUT") {
+        el.oninput = () => {
+          change(el.value);
+          $("#save").disabled = false;
+          message("保存時に内容を検証します");
+        };
+      } else
+        el.onchange = () => {
+          change(el.value);
+          check();
+        };
+      return el;
+    }
+    const source = (v) =>
+      ({
+        registration: "この配列の個別設定",
+        layout: "配列定義ファイル",
+        default: "Kikyo2 の既定値",
+        "legacy-default": "旧版から引き継いだ共通設定",
+      })[v.source.kind];
+    const modes = {
+      fixed: "固定時間",
+      overlap: "重なり率",
+      lead: "先押し比較",
+    };
+    const params = {
+      fixed: {
+        max_skew_ms: ["押下差の上限（ms）", 25],
+        min_overlap_ms: ["最小の重なり（ms）", 5],
+      },
+      overlap: { overlap_min_percent: ["重なり率の下限（%）", 35] },
+      lead: { lead_max_percent: ["押下差の割合の上限（%）", 50] },
+    };
+    function definitionOptions(prefix, changes) {
+      const options = {...report.definition.options};
+      for (const key of Object.keys(options)) {
+        if (key === prefix || key.startsWith(prefix + ".")) delete options[key];
+      }
+      Object.assign(options, changes);
+      return options;
+    }
+    function writeOptions(options, table = report.definition.table, baseline = report.definition) {
+      if (waiting) return;
+      const op = report.definition.kky ? "write-definition" : "save-definition-as";
+      if (tableDirty() && baseline === report.definition &&
+          !confirm("未保存の配列表の変更を破棄しますか？")) return;
+      if (op === "write-definition" && !confirm("定義ファイルに保存しますか？\n" + report.layout.path))
+        return;
+      waiting = true;
+      window.ipc.postMessage(JSON.stringify({op, text, table, options,
+        definitionPath: report.layout.path, original: baseline.original, sourceKky: baseline.kky}));
+    }
+    function fileButton(parent, action, hint) {
+      const row = node(parent, "div");
+      row.className = "row";
+      if (hint) node(row, "small", hint);
+      node(row, "button", report.definition.kky
+        ? action === "table" ? "配列表を定義ファイルに保存" : "この値を定義ファイルに書き込む"
+        : ".kky として別名保存…").onclick = action === "table"
+        ? () => writeOptions(tableBase.options, tableDraft, tableBase)
+        : action;
+      return row;
+    }
+    function usesIndividual(key, id) {
+      return Boolean(get("override." + key, id)) || !Object.hasOwn(report.definition.options, key);
+    }
+    function followField(box, title, value, change, key, hint) {
+      const defined = Object.hasOwn(report.definition.options, key);
+      const select = field(box, title, {"": "定義ファイルに従う", custom: "この配列の個別設定を使う"},
+        value ? "custom" : "", change, hint);
+      select.options[0].disabled = !defined;
+    }
+    function setGroup(prefix, values) {
+      const id = registered();
+      const [s, e] = bounds(id);
+      const keys = lines().slice(s, e).map(line => line.split("=")[0].trim())
+        .filter(key => key === "override." + prefix || key.startsWith("override." + prefix + "."));
+      for (const key of keys) put(key, "", id);
+      for (const [key, value] of Object.entries(values)) put("override." + key, String(value), id);
+    }
+    function thumbValues(slot, value) {
+      const prefix = "thumb." + slot;
+      const entries = value.key === "none" ? {key: "none"} : value.mode === "prefix"
+        ? {key: value.key, mode: value.mode} : value;
+      return Object.fromEntries(Object.entries(entries).map(([key, value]) => [prefix + "." + key, String(value)]));
+    }
+    function drawThumbs() {
+      node(main, "h2", "親指シフト");
+      for (const [slot, title] of Object.entries({left:"左親指", right:"右親指", ext1:"拡張親指 1", ext2:"拡張親指 2"})) {
+        const section = node(main, "section");
+        const prefix = "thumb." + slot;
+        const id = get("active-layout");
+        const value = report.thumb[slot].value;
+        const override = get("override." + prefix + ".key", id);
+        const custom = usesIndividual(prefix + ".key", id);
+        followField(section, title, custom,
+          (choice) => setGroup(prefix, choice ? thumbValues(slot, value) : {}), prefix + ".key",
+          "適用値　" + (value.key === "none" ? "無効" : value.key) + " ・ " + source(report.thumb[slot]));
+        if (!custom) continue;
+        const draft = {key: override || value.key, mode: get("override." + prefix + ".mode", id) || value.mode || "held",
+          tap: get("override." + prefix + ".tap", id) || value.tap || "none",
+          repeat: get("override." + prefix + ".repeat", id) || String(value.repeat ?? false)};
+        const update = (values) => setGroup(prefix, thumbValues(slot, {...draft, ...values}));
+        const keyNames = ["none", ...report.definition.keys];
+        field(section, "親指キー", Object.fromEntries(keyNames.map(key => [key, key === "none" ? "無効" : key])), draft.key, key => update({key}));
+        if (draft.key !== "none") {
+          field(section, "動作", {held:"保持", chord:"同時打鍵", prefix:"前置"}, draft.mode,
+            mode => update({mode, tap:"none", repeat:"false"}));
+          if (draft.mode !== "prefix") {
+            field(section, "単打の出力", {none:"無出力", native:"割当キー", space:"Space"}, draft.tap,
+              tap => update({tap, repeat: tap === "none" ? "false" : draft.repeat}));
+            if (draft.tap !== "none")
+              field(section, "単打の反復", {false:"無効", true:"有効"}, draft.repeat, repeat => update({repeat}));
+          }
+        }
+        fileButton(section, () => writeOptions(definitionOptions(prefix, thumbValues(slot, draft))));
+      }
+    }
+    let layoutManagementOpen = false;
+    function draw() {
+      const previousManagement = main.querySelector(".layout-management");
+      if (previousManagement) layoutManagementOpen = previousManagement.open;
+      main.replaceChildren();
+      const id = get("active-layout"),
+        ids = lines()
+          .map((x) => x.trim().match(/^\[layout\.(.+)\]$/)?.[1])
+          .filter(Boolean);
+      node(main, "h1", tabs[page].textContent.trim());
+      if (page === 5) {
+        drawStatistics();
+        return;
+      }
+      if (page === 6) {
+        drawExclusions();
+        return;
+      }
+      node(
+        main,
+        "p",
+        [
+          "配列を選ぶと、その配列の打鍵設定も切り替わります。",
+          "複数のキーを同時押しとして扱う条件を調整します。",
+          "文字キーを押し続けたときの動作を選びます。",
+          "INI を直接編集できます。除外・起動時の状態は再起動後に反映されます。",
+          "変換するタイミングは保存後に反映されます。起動時の変換は次回起動から有効です。",
+        ][page],
+      );
+      if (page === 3) {
+        let editor = node(main, "textarea");
+        editor.spellcheck = false;
+        editor.value = text;
+        editor.setAttribute("aria-label", "設定ファイル");
+        editor.oninput = () => {
+          text = editor.value;
+          $("#save").disabled = false;
+          message("保存時に内容を検証します");
+        };
+        node(main, "small", $("#file").title).style.overflowWrap = "anywhere";
+        node(
+          main,
+          "small",
+          windows
+            ? "全体設定の例　ime=imm　／　exclude-exe=example.exe"
+            : "全体設定の例　ime=source　／　exclude-bundle=com.example.app",
+        );
+        return;
+      }
+      let box = node(main, "section");
+      const path = get("layout", id);
+      if (page === 4) {
+        field(
+          box,
+          "起動時の変換",
+          { true: "有効", false: "一時停止" },
+          get("enabled") || "true",
+          (v) => put("enabled", v),
+        );
+        if (!windows) {
+          field(box, "変換するタイミング", {source: "日本語入力時のみ", always: "常に変換"},
+            get("ime") || "source", (v) => put("ime", v),
+            "「日本語入力時のみ」は、日本語の入力ソースを選んでいるときにキーを置換します。");
+        }
+        if (windows) {
+          field(box, "IMEへのアクセス方法", {
+            auto: "自動（入力欄 → アプリのウィンドウ）",
+            tsf: "TSF 互換（入力欄を優先）",
+            imm: "IMM（アプリのウィンドウ）",
+            always: "無視（常に変換）",
+          }, get("ime") === "always" ? "always" : get("ime-access") || "auto", (value) => {
+            put("ime", value === "always" ? "always" : "imm");
+            if (value !== "always") put("ime-access", value);
+          }, "IME を確認する方式を選びます。「無視」は英数入力時にも配列を適用します。");
+        }
+        const shortcutBox = node(main, "section");
+        node(shortcutBox, "h2", "管理ショートカット");
+        node(shortcutBox, "p", "保存後に常駐を再起動すると適用されます。");
+        for (const [key, label] of [
+          ["shortcut-settings", "設定を開く"],
+          ["shortcut-toggle", "変換を一時停止・再開"],
+          ["shortcut-next", "次の配列へ"],
+        ]) {
+          const row = node(shortcutBox, "section");
+          const value = get(key);
+          const input = field(row, label, "text",
+            value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value,
+            value => put(key, value.trim()),
+            "空欄で無効。入力例 " + (windows ? "Ctrl+Alt+K" : "Control+Option+K"));
+          input.spellcheck = false;
+          const button = node(row, "button", "キーを押して設定");
+          let waitingForKey = false;
+          button.onclick = () => {
+            waitingForKey = true;
+            button.textContent = "キー入力を待っています";
+            input.focus();
+          };
+          input.onblur = () => {
+            waitingForKey = false;
+            button.textContent = "キーを押して設定";
+          };
+          input.onkeydown = e => {
+            if (!waitingForKey) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.repeat || /^(Shift|Control|Alt|Meta)(Left|Right)$/.test(e.code)) return;
+            if (!e.code || e.code === "Unidentified") return;
+            input.value = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift",
+              e.metaKey && "Meta", e.code].filter(Boolean).join("+");
+            input.dispatchEvent(new Event("input"));
+            input.blur();
+            check();
+          };
+          node(row, "button", "解除").onclick = () => {
+            input.value = "";
+            input.dispatchEvent(new Event("input"));
+            check();
+          };
+        }
+        {
+          node(main, "h2", "ログイン時の起動");
+          const row = node(node(main, "section"), "div");
+          row.className = "row";
+          node(
+            row,
+            "span",
+            startup ? "自動起動を登録済み" : "自動起動は未登録",
+          );
+          node(
+            row,
+            "button",
+            startup ? "登録を解除" : "自動起動に登録",
+          ).onclick = () => {
+            if (text !== original)
+              return message("先に設定を保存してください", true);
+            if (
+              confirm(
+                startup
+                  ? "Kikyo2 の自動起動登録を解除しますか？"
+                  : "この設定ファイルで Kikyo2 を自動起動しますか？",
+              )
+            )
+              send(startup ? "disable" : "enable");
+          };
+          node(main, "small", "次回のログイン時に適用されます。");
+        }
+        return;
+      }
+      if (page === 0) {
+        const maps = node(main, "section");
+        const mapOwner = id || undefined;
+        field(maps, "物理キーマップ", "text", get("keymap", mapOwner), value =>
+          put("keymap", value, mapOwner),
+          "jis106、us101、ax、またはカスタムマップのファイルパス");
+        if (report?.keymap) node(maps, "small", "適用マップ　" + report.keymap);
+        const choices = ids.length ? ids : [""];
+        const layoutSelect = field(
+          box,
+          "使う配列",
+          Object.fromEntries(choices.map((i) => [i, labelFor(i, choices)])),
+          id,
+          (v) => {
+            if (discardTable()) put("active-layout", v);
+          },
+        );
+        field(box, "表示名", "text", get("display-name", id), (value) => {
+          const name = value.trim();
+          const current = get("active-layout") || (name ? registered() : "");
+          if (current) put("display-name", name, current);
+          for (const option of layoutSelect.options)
+            option.textContent = labelFor(option.value || current, choices);
+        }, "空欄にすると定義ファイル名または内蔵配列名を表示します。");
+        const definition = node(box, "div");
+        definition.className = "row";
+        const info = node(definition, "span", "使用する定義ファイル");
+        node(info, "small", report?.layout.path ?? path).className = "definition";
+        if (report && !report.definitionError)
+          node(info, "small", "IME 側で選ぶ入力方式　" + (report.layout.input === "kana" ? "かな入力" : "ローマ字入力"));
+        const add = node(box, "div");
+        add.className = "row";
+        node(add, "button", "定義ファイルを追加…").onclick = () =>
+          discardTable() && send("browse-add");
+        node(add, "button", "新しい定義ファイル…").onclick = () =>
+          discardTable() && send("new-definition");
+        const management = node(box, "details");
+        management.className = "layout-management";
+        management.open = layoutManagementOpen;
+        node(management, "summary", "選択中の配列を管理");
+        const replace = node(management, "div");
+        replace.className = "row";
+        node(replace, "button", "別の定義ファイルに差し替え…").onclick = () =>
+          discardTable() && send("browse-replace");
+        const row = node(management, "div");
+        row.className = "row";
+        node(row, "span", "配列と打鍵設定を複製");
+        let name = node(row, "input");
+        name.placeholder = "複製の名前（半角英数字）";
+        name.setAttribute("aria-label", "複製の名前");
+        name.style.width = "195px";
+        node(row, "button", "複製").onclick = () => {
+          const v = name.value.trim();
+          if (
+            !/^[a-zA-Z0-9_-]+$/.test(v) ||
+            ids.includes(v) ||
+            (!id && v === "default")
+          )
+            return message(
+              "重複しない半角英数字・ハイフン・下線の名前を指定してください",
+              true,
+            );
+          const old = registered(),
+            [s, e] = bounds(old);
+          text +=
+            "\n[layout." + v + "]\n" + lines().slice(s, e).join("\n") + "\n";
+          put("active-layout", v);
+          check();
+        };
+        if (ids.length > 1) {
+          const remove = node(management, "div");
+          remove.className = "row";
+          node(remove, "small", "配列ファイルは削除されません");
+          node(remove, "button", "配列一覧から削除").onclick = () => {
+            if (!discardTable() || !confirm(labelFor(id, ids) + " とその打鍵設定を配列一覧から削除しますか？")) return;
+            const a = lines(),
+              [s, e] = bounds(id);
+            a.splice(s - 1, e - s + 1);
+            text =
+              (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+              a.join(text.includes("\r\n") ? "\r\n" : "\n");
+            put(
+              "active-layout",
+              ids.find((v) => v !== id),
+            );
+            draw();
+            check();
+          };
+        }
+        if (report) {
+          node(main, "h2", "キー配列・シフト面");
+          const editorBox = node(main, "section");
+          const editor = node(editorBox, "textarea");
+          editor.setAttribute("aria-label", "キー配列・シフト面");
+          editor.spellcheck = false;
+          editor.value = tableDraft;
+          editor.oninput = () => {
+            const newline = tableBase.table.includes("\r\n") ? "\r\n" : "\n";
+            tableDraft = editor.value.replace(/\n/g, newline);
+            message(tableDirty() ? "配列表に未保存の変更があります" : "");
+          };
+          fileButton(editorBox, "table");
+          if (report.definition.kky)
+            node(editorBox, "button", "配列表と設定を別名保存…").onclick = () => {
+              window.ipc.postMessage(JSON.stringify({op:"save-definition-as", table:tableDraft,
+                options:tableBase.options, original:tableBase.original, sourceKky:tableBase.kky}));
+            };
+        }
+        node(
+          main,
+          "small",
+          "「保存して適用」で配列の切り替えや追加が反映されます。常駐メニューから次の配列に切り替えられます。",
+        );
+        return;
+      }
+      node(
+        box,
+        "div",
+        labelFor(id, ids),
+      ).className = "row";
+      if (!report || report.definitionError) return;
+      box = node(main, "section");
+      if (page === 1) {
+        const t = report.timing;
+        const mode = get("override.timing.mode", id) || t.value.mode;
+        const custom = usesIndividual("timing.mode", id);
+        function timingValues(mode) {
+          const current = get("active-layout");
+          const same = get("override.timing.mode", current) === mode;
+          const values = {"timing.mode":mode};
+          for (const [key, [, fallback]] of Object.entries(params[mode])) {
+            const saved = same ? get("override.timing." + key, current) : "";
+            values["timing." + key] = String(saved || t.value[key] || (t.value[key] === 0 ? 0 : fallback));
+          }
+          return values;
+        }
+        followField(box, "同時打鍵の設定", custom,
+          (choice) => setGroup("timing", choice ? timingValues(mode) : {}), "timing.mode",
+          "適用値　" + modes[t.value.mode] + " ・ " + source(t));
+        field(box, "判定方式", modes, mode, (value) => setGroup("timing", timingValues(value))).disabled = !custom;
+        for (const [key, [title]] of Object.entries(params[mode])) {
+          const setting = "timing." + key;
+          const input = field(box, title, "number", timingValues(mode)[setting],
+            (value) => setGroup("timing", {...timingValues(mode), [setting]: value}));
+          input.disabled = !custom;
+          input.min = key === "min_overlap_ms" ? 1 : 0;
+        }
+        if (custom) fileButton(box, () => writeOptions(definitionOptions("timing", timingValues(mode))));
+      } else {
+        for (const [key, title] of Object.entries({
+          continuous: "文字キー連続シフト",
+          repeat_assigned: "割り当てのあるキーの反復",
+          repeat_unassigned: "未割り当てキーの反復",
+        })) {
+          const c = report.character[key];
+          const setting = "character." + key;
+          const value = get("override." + setting, id) || String(c.value);
+          const custom = usesIndividual(setting, id);
+          const group = node(main, "section");
+          followField(group, title, custom,
+            (choice) => setGroup(setting, choice ? {[setting]: value} : {}), setting,
+            "適用値　" + (c.value ? "有効" : "無効") + " ・ " + source(c));
+          field(group, "動作", { true: "有効", false: "無効" }, value,
+            (value) => setGroup(setting, {[setting]: value})).disabled = !custom;
+          if (custom)
+            fileButton(group, () => writeOptions(definitionOptions(setting, {[setting]: value})));
+        }
+        drawThumbs();
+      }
+    }
+    function drawExclusions() {
+      node(main, "p", "変更を保存し、常駐を再起動すると適用されます。");
+      const kinds = windows
+        ? {"exclude-target":"アプリとウィンドウ", "exclude-exe":"実行ファイル",
+           "exclude-title":"タイトル", "exclude-class":"ウィンドウクラス"}
+        : {"exclude-target":"アプリとウィンドウ", "exclude-bundle":"バンドル ID",
+           "exclude-title":"タイトル"};
+      function edit(index, replacement) {
+        const content = lines();
+        if (index === undefined) content.splice(bounds()[1], 0, replacement);
+        else if (replacement === undefined) content.splice(index, 1);
+        else content[index] = replacement;
+        text = (text.startsWith("\uFEFF") ? "\uFEFF" : "") +
+          content.join(text.includes("\r\n") ? "\r\n" : "\n");
+        draw();
+        check();
+      }
+      const box = node(main, "section");
+      const editors = [];
+      lines().slice(0, bounds()[1]).forEach((line, index) => {
+        const match = line.trim().match(/^(# disabled: )?(exclude-[a-z]+)=(.*)$/);
+        if (!match || !Object.hasOwn(kinds, match[2])) return;
+        const [, disabled, key, value] = match;
+        let label = value;
+        if (key === "exclude-target") {
+          try {
+            const rule = JSON.parse(value);
+            label = [rule.app, rule.title, rule.class].filter(Boolean).join(" / ");
+          } catch {}
+        }
+        const row = node(box, "div");
+        row.className = "row";
+        const toggle = node(node(row, "label"), "input");
+        toggle.type = "checkbox";
+        toggle.checked = !disabled;
+        toggle.setAttribute("aria-label", label + " を有効にする");
+        toggle.onchange = () => edit(index, (toggle.checked ? "" : "# disabled: ") + key + "=" + value);
+        node(row, "span", kinds[key] + "　" + label);
+        node(row, "button", "削除").onclick = () => edit(index);
+        editors.push({row, index, disabled, key, value});
+      });
+      const form = node(main, "section");
+      node(form, "h2", "条件を追加・編集");
+      const formInputs = node(form, "div");
+      const kind = node(form, "select");
+      kind.setAttribute("aria-label", "除外条件の種類");
+      for (const [key, label] of Object.entries(kinds)) kind.add(new Option(label, key));
+      const app = field(formInputs, windows ? "実行ファイル名・パス" : "バンドル ID",
+        "text", "", () => {});
+      const title = field(formInputs, "タイトルに含む文字", "text", "", () => {});
+      const windowClass = windows ? field(formInputs, "ウィンドウクラス", "text", "", () => {}) : null;
+      for (const input of [app, title, windowClass].filter(Boolean)) input.oninput = null;
+      function visibleFields() {
+        app.closest("label").hidden = ["exclude-title", "exclude-class"].includes(kind.value);
+        title.closest("label").hidden = !["exclude-title", "exclude-target"].includes(kind.value);
+        if (windowClass) windowClass.closest("label").hidden =
+          !["exclude-class", "exclude-target"].includes(kind.value);
+      }
+      kind.onchange = visibleFields;
+      visibleFields();
+      let editing, wasDisabled;
+      const saveRule = node(form, "button", "追加");
+      node(form, "button", "3秒後の前面アプリを取得").onclick = () => {
+        message("3秒以内に除外したいアプリを前面にしてください");
+        window.ipc.postMessage("capture-target");
+      };
+      fillExclusion = rule => {
+        editing = undefined;
+        wasDisabled = false;
+        kind.value = "exclude-target";
+        app.value = rule.app;
+        title.value = rule.title || "";
+        if (windowClass) windowClass.value = rule.class || "";
+        saveRule.textContent = "追加";
+        visibleFields();
+      };
+      saveRule.onclick = () => {
+        const rule = {app:app.value.trim(), title:title.value.trim()};
+        if (windowClass) rule.class = windowClass.value.trim();
+        const required = kind.value === "exclude-title" ? rule.title :
+          kind.value === "exclude-class" ? rule.class : rule.app;
+        if (!required) return message("条件を入力してください", true);
+        edit(editing, (wasDisabled ? "# disabled: " : "") + kind.value + "=" +
+          (kind.value === "exclude-target" ? JSON.stringify(rule) : required));
+      };
+      for (const {row, index, disabled, key, value} of editors) {
+        const button = node(row, "button", "編集");
+        button.onclick = () => {
+          editing = index;
+          wasDisabled = disabled;
+          kind.value = key;
+          let rule = {};
+          try {
+            if (key === "exclude-target") rule = JSON.parse(value);
+            else rule[key === "exclude-title" ? "title" : key === "exclude-class" ? "class" : "app"] = value;
+          } catch {}
+          app.value = rule.app || "";
+          title.value = rule.title || "";
+          if (windowClass) windowClass.value = rule.class || "";
+          visibleFields();
+          saveRule.textContent = "変更を適用";
+          form.scrollIntoView({block:"nearest"});
+        };
+      }
+    }
+    function drawStatistics() {
+      const stats = node(main, "section");
+      node(stats, "h2", "入力統計");
+      node(stats, "button", "表示を更新").onclick = () => send("statistics-read");
+      if (!statistics) return;
+      const toggle = node(stats, "button", statistics.enabled ? "集計を停止" : "集計を開始");
+      toggle.onclick = () => send(statistics.enabled ? "statistics-disable" : "statistics-enable");
+      node(stats, "button", "JSON に書き出す").onclick = () => send("statistics-export");
+      node(stats, "button", "統計を消去").onclick = () => {
+        if (confirm("すべての配列の統計を消去しますか？")) send("statistics-clear");
+      };
+      const layouts = Object.keys(statistics.statistics);
+      if (!layouts.includes(statisticsLayout)) statisticsLayout = layouts[0] || "";
+      if (layouts.length) {
+        const select = node(stats, "select");
+        select.setAttribute("aria-label", "統計の配列");
+        for (const layout of layouts) select.add(new Option(layout, layout));
+        select.value = statisticsLayout;
+        select.onchange = () => { statisticsLayout = select.value; draw(); };
+        const record = statistics.statistics[statisticsLayout];
+        node(stats, "p", `物理キー押下 ${record.physical}　出力予定キー ${record.output}`);
+        if (record.start_date && record.last_updated_date)
+          node(stats, "small", `旧版から引き継いだ期間 ${record.start_date} 〜 ${record.last_updated_date}`);
+        const heat = node(stats, "div");
+        const rows = [
+          ["1234567890-^", 2], ["QWERTYUIOP@[", 16],
+          ["ASDFGHJKL;:]", 30], ["ZXCVBNM,./", 44],
+        ];
+        const peak = Math.max(1, ...Object.values(record.keys));
+        function tile(row, label, key) {
+          const count = record.keys[key] || 0;
+          const cell = node(row, "span", label + " " + count);
+          cell.title = "物理コード " + key + " ／ " + count + " 回";
+          cell.style.cssText = "display:inline-block;padding:.35em;margin:2px;border:1px solid #708198";
+          cell.style.background = `rgba(37, 130, 240, ${0.52 * count / peak})`;
+        }
+        const known = new Set([57]);
+        for (const [labels, first] of rows) {
+          const row = node(heat, "div");
+          [...labels].forEach((label, i) => { known.add(first + i); tile(row, label, first + i); });
+        }
+        const extra = node(heat, "div");
+        tile(extra, "Space", 57);
+        for (const key of Object.keys(record.keys))
+          if (!known.has(Number(key))) tile(extra, "0x" + Number(key).toString(16), key);
+        for (const [name, count] of Object.entries(record.legacy_keys || {}))
+          node(extra, "span", name + " " + count + "　");
+      } else node(stats, "p", "集計された打鍵がありません。");
+      const trace = node(main, "section");
+      node(trace, "h2", "打鍵診断");
+      node(trace, "p", "開始後60秒間の物理キーと判定時刻を、最新512イベントまで表示します。");
+      node(trace, "button", statistics.tracing ? "診断を停止" : "60秒間記録する").onclick =
+        () => send(statistics.tracing ? "statistics-trace-stop" : "statistics-trace-start");
+      const choices = node(trace, "label");
+      const candidates = node(choices, "input");
+      candidates.type = "checkbox";
+      node(choices, "span", "候補の判定理由を表示");
+      const log = node(trace, "textarea");
+      log.readOnly = true;
+      log.setAttribute("aria-label", "打鍵診断結果");
+      function showTrace() {
+        log.value = statistics.trace.map(e =>
+        `${(e.us / 1000).toFixed(3)} ms  ${e.event}  ${e.layout}  ${e.captured ? "捕捉" : "透過"}  出力 ${e.output}` + (e.commits || []).map(c =>
+          `　確定 [${c.keys.join("+")}] @ ${(c.at / 1000).toFixed(3)} ms`).join("")
+        + (candidates.checked ? ([...(e.candidates || []).map(c =>
+            `  ${(c.at / 1000).toFixed(3)} ms [${c.keys.join("+")}] ${c.status}`),
+            ...(e.truncated ? ["  候補表示の上限に到達"] : [])].map(line => "\n" + line).join("")) : "")
+        ).join("\n");
+      }
+      candidates.onchange = showTrace;
+      showTrace();
+      if (statistics.trace.at(-1)?.dropped)
+        node(trace, "p", "処理待ちの上限に達した記録があります。");
+    }
+    tabs.forEach(
+      (tab, i) =>
+        (tab.onclick = () => {
+          tabs[page].className = "";
+          page = i;
+          tab.className = "active";
+          main.scrollTop = 0;
+          draw();
+          if (page === 5) send("statistics-read");
+          else check();
+        }),
+    );
+    $("#save").onclick = () => {
+      if (!waiting) {
+        waiting = true;
+        pending = text;
+        send("save");
+      }
+    };
+    $("#reload").onclick = () => {
+      if (
+        (!tableDirty() && original === text) ||
+        confirm("未保存の変更を破棄して読み込みますか？")
+      )
+        send("load");
+    };
+    send("load");
+  </script>
+</html>

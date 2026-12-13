@@ -10,7 +10,13 @@ mod profile;
 #[cfg(any(windows, target_os = "macos"))]
 mod resident_instance;
 #[cfg(any(windows, target_os = "macos"))]
+mod settings;
+#[cfg(any(windows, target_os = "macos"))]
+mod shortcuts;
+#[cfg(any(windows, target_os = "macos"))]
 mod target_exclusion;
+#[cfg(any(windows, target_os = "macos"))]
+mod telemetry;
 #[cfg(any(windows, target_os = "macos"))]
 mod typing;
 #[cfg(windows)]
@@ -26,14 +32,50 @@ mod windows_tray;
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
-    #[cfg(windows)]
+    let resident = command.as_deref() == Some(std::ffi::OsStr::new("--resident-settings"));
+    if resident || command.as_deref() == Some(std::ffi::OsStr::new("--settings")) {
+        let result = args
+            .next()
+            .map(|p| Ok(p.into()))
+            .unwrap_or_else(settings::default_path)
+            .and_then(|path| settings::run(path, resident));
+        #[cfg(windows)]
+        if let Err(error) = &result {
+            use windows_sys::{Win32::UI::WindowsAndMessaging::*, w};
+            let message:Vec<_>=format!("設定画面を開けません。WebView2 Runtime と設定ファイルを確認してください。\n{error}\0").encode_utf16().collect();
+            unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    message.as_ptr(),
+                    w!("Kikyo2"),
+                    MB_ICONERROR,
+                );
+            }
+        }
+        return exit_status(result);
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("--login-startup")) {
-        return exit_status(windows_startup::run(&args.collect::<Vec<_>>()));
+        #[cfg(target_os = "macos")]
+        use macos::startup;
+        #[cfg(windows)]
+        use windows_startup as startup;
+        return exit_status(startup::run(&args.collect::<Vec<_>>()));
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("--show-effective")) {
         let result = match (args.next(), args.next()) {
             (path, None) => show_effective(path.as_deref().map(std::path::Path::new)),
             _ => Err("usage: kikyo2 --show-effective [settings-file]".into()),
+        };
+        return exit_status(result);
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--migrate-statistics")) {
+        let result = match (args.next(), args.next(), args.next(), args.next()) {
+            (Some(input), Some(config), map, None) => telemetry::import(
+                std::path::Path::new(&input),
+                std::path::Path::new(&config),
+                map.as_deref().and_then(std::ffi::OsStr::to_str).unwrap_or("jis106"),
+            ).map_err(Into::into),
+            _ => Err("usage: kikyo2 --migrate-statistics <analytics.json> <settings.ini> [jis106|us101|ax|map-file]".into()),
         };
         return exit_status(result);
     }
@@ -61,11 +103,12 @@ fn show_effective(path: Option<&std::path::Path>) -> Result<(), Box<dyn std::err
     #[cfg(windows)]
     use windows::parse_selection;
 
-    let text = path
-        .map(std::fs::read_to_string)
-        .transpose()?
-        .unwrap_or_default();
-    let report = parse_selection(&text)?.read(path)?.inspect()?;
+    let path = match path {
+        Some(path) => path.to_owned(),
+        None => settings::default_path()?,
+    };
+    let text = std::fs::read_to_string(&path)?;
+    let report = parse_selection(&text)?.read(Some(&path))?.inspect()?;
     let mut stdout = std::io::stdout().lock();
     serde_json::to_writer_pretty(&mut stdout, &report)?;
     writeln!(stdout)?;

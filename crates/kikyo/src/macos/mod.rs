@@ -1,5 +1,10 @@
+use crate::profile::LiveIme;
 mod ffi;
 mod keys;
+
+pub(crate) fn shortcut_key(scan: u16, extended: bool) -> Option<u16> {
+    keys::native(scan, extended)
+}
 
 pub(crate) fn supports_virtual_thumb(key: kikyo_core::Key) -> bool {
     let kikyo_core::Key(raw) = key;
@@ -50,6 +55,7 @@ struct Settings {
     selection: Selection,
     always: bool,
     enabled: bool,
+    shortcuts: crate::shortcuts::Shortcuts,
     bundles: Vec<String>,
     titles: Vec<String>,
     targets: Vec<crate::target_exclusion::TargetExclusion>,
@@ -62,11 +68,19 @@ impl Settings {
             selection,
             always: false,
             enabled: true,
+            shortcuts: crate::shortcuts::Shortcuts::default(),
             bundles: Vec::new(),
             titles: Vec::new(),
             targets: Vec::new(),
         };
         for (key, value, at) in fields {
+            if settings
+                .shortcuts
+                .parse(key, value)
+                .map_err(|error| format!("{}:{}: {error}", at.line, at.column))?
+            {
+                continue;
+            }
             let invalid = || format!("{}:{}: unknown setting or value", at.line, at.column);
             match (key, value) {
                 ("ime", "source") => settings.always = false,
@@ -86,6 +100,7 @@ impl Settings {
                 _ => return Err(invalid().into()),
             }
         }
+        settings.shortcuts.validate()?;
         Ok(settings)
     }
 }
@@ -175,6 +190,29 @@ fn foreground(bundle_needed: bool) -> Option<(i32, Option<String>)> {
     })
 }
 
+pub(crate) fn foreground_target() -> Option<crate::target_exclusion::TargetExclusion> {
+    let (pid, app) = foreground(true)?;
+    if pid == std::process::id() as i32 {
+        return None;
+    }
+    let app = app?;
+    let element = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }?;
+    unsafe { AXUIElementSetMessagingTimeout(element.as_ptr(), 0.02) };
+    let window_name = cf_string(c"AXFocusedWindow")?;
+    let title_name = cf_string(c"AXTitle")?;
+    let title = attribute(&element, &window_name)
+        .and_then(|window| title(&window, &title_name))
+        .unwrap_or_default();
+    if foreground(false)?.0 != pid {
+        return None;
+    }
+    Some(crate::target_exclusion::TargetExclusion {
+        app,
+        title,
+        class: String::new(),
+    })
+}
+
 fn japanese_source(id: &str) -> bool {
     let id = id.to_ascii_lowercase();
     (id.contains("japanese") || id.contains("kotoeri") || id.contains("atok"))
@@ -195,6 +233,8 @@ struct Runtime {
     focus: Option<(i32, u64)>,
     source: Option<String>,
     shortcut: bool,
+    shortcut_held: BTreeSet<u16>,
+    shortcut_actions: Vec<crate::shortcuts::Action>,
     tap: Ref,
     pressed: BTreeSet<Key>,
     virtual_thumbs: BTreeSet<Key>,
@@ -221,6 +261,8 @@ impl Runtime {
             focus: None,
             source: None,
             shortcut: false,
+            shortcut_held: BTreeSet::new(),
+            shortcut_actions: Vec::new(),
             tap: ptr::null_mut(),
             pressed: BTreeSet::new(),
             deferred: BTreeMap::new(),
@@ -276,6 +318,11 @@ impl Runtime {
                 }
                 return true;
             }
+            if keys::normalized(code).is_some_and(|key| self.typing.is_pinky_shift(key)) {
+                let visible = keys::visible_flags(flags, self.captured_modifiers);
+                self.keyboard(code, visible, flags & side == 0, false, target);
+                return false;
+            }
             if flags & side != 0
                 && self.context.enabled
                 && self.focus.is_some_and(|(pid, _)| pid == target)
@@ -291,6 +338,37 @@ impl Runtime {
         self.shortcut = keys::visible_flags(flags, self.captured_modifiers) & SHORTCUT != 0;
         if self.shortcut && self.context.enabled {
             self.invalidate(false);
+        }
+        false
+    }
+
+    fn management_shortcut(&mut self, code: u16, flags: u64, up: bool, repeat: bool) -> bool {
+        if self.shortcut_held.contains(&code) {
+            if up {
+                self.shortcut_held.remove(&code);
+            }
+            return true;
+        }
+        if !up && !repeat {
+            let modifiers = Modifiers {
+                ctrl: flags & CTRL != 0,
+                alt: flags & ALT != 0,
+                shift: flags & SHIFT != 0,
+                win: flags & COMMAND != 0,
+            };
+            let action = self
+                .settings
+                .shortcuts
+                .bindings()
+                .find_map(|(action, shortcut)| {
+                    (shortcut.key == code && shortcut.modifiers == modifiers).then_some(action)
+                });
+            if let Some(action) = action {
+                self.shortcut_held.insert(code);
+                self.shortcut_actions.push(action);
+                self.invalidate(false);
+                return true;
+            }
         }
         false
     }
@@ -350,6 +428,7 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         state.invalidate(false);
         state.typing.reset_physical_state();
         state.pressed.clear();
+        state.shortcut_held.clear();
         state.captured_modifiers = 0;
         state.deferred.clear();
         state.focus = None;
@@ -379,7 +458,8 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         FLAGS_CHANGED => state.modifier_changed(code, flags, pid),
         KEY_DOWN | KEY_UP => {
             let repeat = unsafe { CGEventGetIntegerValueField(event, FIELD_REPEAT) } != 0;
-            state.keyboard(code, visible, kind == KEY_UP, repeat, pid)
+            state.management_shortcut(code, flags, kind == KEY_UP, repeat)
+                || state.keyboard(code, visible, kind == KEY_UP, repeat, pid)
         }
         _ => false,
     };
@@ -481,15 +561,34 @@ fn current_target(
     Some((pid, sample.focus))
 }
 
-pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
-    Ok(Settings::parse(text)?.selection)
+fn parse_live(text: &str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>> {
+    let config = Settings::parse(text)?;
+    Ok((
+        config.selection,
+        if config.always {
+            LiveIme::Always
+        } else {
+            LiveIme::Auto
+        },
+    ))
 }
 
+pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
+    Ok(parse_live(text)?.0)
+}
+
+pub(crate) mod startup;
+mod tray;
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [command, path, on] = args.as_slice()
+        && command == "--menu-bar"
+    {
+        return tray::run(path.into(), on == "true");
+    }
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable|enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -502,22 +601,46 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("enable Kikyo2 under Accessibility and Input Monitoring in System Settings, then restart".into());
     }
     let (config, path) = match args.as_slice() {
-        [] => (Settings::parse("")?, None),
+        [] => {
+            let path = crate::settings::default_path()?;
+            (
+                Settings::parse(&std::fs::read_to_string(&path)?)?,
+                Some(path),
+            )
+        }
         [path] => (
             Settings::parse(&std::fs::read_to_string(Path::new(path))?)?,
             Some(PathBuf::from(path)),
         ),
         _ => return Err("expected a settings file or --help".into()),
     };
-    let _instance = crate::resident_instance::ResidentInstance::acquire()?;
+    use crate::resident_instance::ResidentInstance;
+    let _instance = match ResidentInstance::acquire() {
+        Ok(instance) => instance,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::write(ResidentInstance::focus_request_path()?, [])?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
     if !unsafe {
         AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
     } {
         return Err("grant Accessibility and Input Monitoring permissions in System Settings, then restart; use --request-permissions to request access".into());
     }
-    let initial = config.selection.read(path.as_deref())?;
-    let mut state = Box::new(Runtime::new(config, initial.compile()?));
-    let updates = path.map(|path| Updates::watch(path, initial, parse_selection, || {}));
+    let initial = crate::profile::LiveSnapshot {
+        layout: config.selection.read(path.as_deref())?,
+        ime: if config.always {
+            LiveIme::Always
+        } else {
+            LiveIme::Auto
+        },
+    };
+    let mut state = Box::new(Runtime::new(config, initial.layout.compile()?));
+    let path = path.ok_or("missing settings path")?;
+    state.typing.start_statistics(&path);
+    let tray = tray::Tray::start(&path, state.settings.enabled)?;
+    let updates = Updates::watch(path, initial, parse_live, || {});
     let tap = unsafe {
         Owned::new(CGEventTapCreate(
             ANNOTATED_SESSION,
@@ -566,8 +689,33 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut source_id = input_source();
     let mut next_probe = Instant::now();
     while !state.tap_disabled {
-        if let Some(Ok(planes)) = updates.as_ref().and_then(Updates::latest) {
-            state.replace(planes);
+        for action in std::mem::take(&mut state.shortcut_actions) {
+            use crate::shortcuts::Action;
+            match action {
+                Action::Next => updates.request_next(),
+                Action::Toggle => {
+                    state.settings.enabled = !state.settings.enabled;
+                    state.invalidate(false);
+                    tray.set_enabled(state.settings.enabled);
+                }
+                Action::Settings => tray.open_settings(),
+            }
+        }
+        if let Ok(action) = tray.commands.try_recv() {
+            match action {
+                tray::Action::Exit => break,
+                tray::Action::Toggle => {
+                    state.settings.enabled = !state.settings.enabled;
+                    state.invalidate(false);
+                    tray.set_enabled(state.settings.enabled);
+                }
+                tray::Action::Next => updates.request_next(),
+                tray::Action::Reload => updates.request_reload(),
+            }
+        }
+        if let Some(Ok(update)) = updates.latest() {
+            state.settings.always = update.ime == LiveIme::Always;
+            state.replace(update.planes);
         }
         if let Ok(latest) = shared.try_read() {
             sample = latest.clone();

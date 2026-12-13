@@ -1,0 +1,16 @@
+layout/NICOLA.yab
+layout/NICOLA配列.kky
+layout/Tomisuke配列.kky
+layout/sin-geta.yab
+layout/シン蜂蜜小梅配列.kky
+layout/大西配列.kky
+layout/新下駄.bnz
+layout/新下駄.yab
+layout/新下駄配列.kky
+layout/新下駄配列かな.kky
+layout/薙刀式配列v17ベスト版(JIS横書き).kky
+layout/薙刀式配列v17ベスト版(JIS縦書き).kky
+layout/飛鳥123.bnz
+layout/飛鳥かな配列.kky
+map/jis106_sample.txt
+map/us101_sample.txt

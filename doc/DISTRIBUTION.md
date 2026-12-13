@@ -1,0 +1,27 @@
+# 配布試作
+
+Rust と Python 3 をインストールした Windows または macOS で、リポジトリ直下から実行する。
+
+```text
+python scripts/package_release.py
+```
+
+`artifacts/distribution` に現行ホスト向けの ZIP を出力する。Windows ではポータブル EXE、macOS では `Kikyo2.app` を収める。配列、キーマップ、文書も同梱する。
+
+Windows では ZIP を展開し、PowerShell で `.\kikyo2.exe --help` を実行する。設定ファイルを使う場合はそのパスを引数に渡す。配列を変更する場合やログイン時起動を登録する場合は、[OS 別の操作手順](PLATFORM-INPUT.md)を参照する。
+
+macOS では `Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions` をターミナルから実行し、アクセシビリティと入力監視を許可する。設定ファイルは同じ実行ファイルの引数に渡せる。macOS の生成・起動確認と、署名・公証は残っている。
+
+設定画面は Windows で WebView2 Runtime、macOS で WKWebView を使用する。Windows のアイコン埋め込みには Windows SDK のリソースコンパイラを使用する。配布物には設定画面とアイコンを内蔵する。
+
+定義ファイルは Windows では実行ファイル横の `layout`、macOS では `Kikyo2.app/Contents/Resources/layout` に収める。初回起動時に見本をユーザー設定フォルダーの `layouts` にコピーする。利用者が編集済みのファイルは再配布時もそのまま使う。
+
+## Windows インストーラー
+
+通常の ZIP のほか、Inno Setup 6 がある Windows では同じファイルから管理者権限不要のインストーラーを作成できる。
+
+```powershell
+python scripts/package_release.py --installer --iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+```
+
+インストール先はユーザーのローカルアプリデータで、スタートメニューに常駐起動と設定の項目を作る。WebView2 が必要な場合は別途導入する。開発環境には ISCC がなかったため、インストーラーの生成とインストール試験は未確認。

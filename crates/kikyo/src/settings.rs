@@ -1,0 +1,639 @@
+use base64::Engine;
+use serde_json::{Value, json};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Child, Command},
+};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::{Icon, WindowBuilder},
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const DEFAULT: &str = "active-layout=shingeta\n\n[layout.shingeta]\nlayout=layouts/新下駄配列.kky\n\n[layout.kana]\nlayout=layouts/新下駄配列かな.kky\n\n[layout.horizontal]\nlayout=layouts/薙刀式配列v17ベスト版(JIS横書き).kky\n\n[layout.vertical]\nlayout=layouts/薙刀式配列v17ベスト版(JIS縦書き).kky\n";
+const SAMPLES: &[&str] = &[
+    "新下駄配列.kky",
+    "新下駄配列かな.kky",
+    "薙刀式配列v17ベスト版(JIS横書き).kky",
+    "薙刀式配列v17ベスト版(JIS縦書き).kky",
+];
+
+pub(crate) fn create_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if result.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
+fn seed_samples(dir: &Path) -> Result<()> {
+    let layouts = dir.join("layouts");
+    fs::create_dir_all(&layouts)?;
+    for name in SAMPLES {
+        let target = layouts.join(name);
+        if !target.exists() {
+            let bytes = fs::read(crate::profile::distributed_layout(name)?)?;
+            match create_new(&target, &bytes) {
+                Ok(()) => (),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn default_path() -> Result<PathBuf> {
+    #[cfg(windows)]
+    let dir =
+        PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA unavailable")?).join("Kikyo2");
+    #[cfg(target_os = "macos")]
+    let dir = std::env::home_dir()
+        .ok_or("home unavailable")?
+        .join("Library/Application Support/Kikyo2");
+    let path = dir.join("settings.ini");
+    match fs::read_to_string(&path) {
+        Ok(text) => {
+            if text.lines().any(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| key.trim_start_matches('\u{feff}').trim() == "profile")
+            }) {
+                seed_samples(&dir)?;
+            }
+            return Ok(path);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => seed_samples(&dir)?,
+        Err(error) => return Err(error.into()),
+    }
+    match create_new(&path, DEFAULT.as_bytes()) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(path)
+}
+
+pub struct Panel(pub PathBuf, pub Option<Child>);
+impl Panel {
+    pub fn open(&mut self) -> Result<()> {
+        if let Some(child) = &mut self.1
+            && child.try_wait()?.is_none()
+        {
+            use std::io::Write;
+            if let Some(pipe) = child.stdin.as_mut() {
+                pipe.write_all(b"F")?;
+            }
+            return Ok(());
+        }
+        let mut cmd = Command::new(std::env::current_exe()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use std::process::Stdio;
+            cmd.creation_flags(0x08000000)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+        }
+        self.1 = Some(
+            cmd.stdin(std::process::Stdio::piped())
+                .arg("--resident-settings")
+                .arg(&self.0)
+                .spawn()?,
+        );
+        Ok(())
+    }
+}
+impl Drop for Panel {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.1 {
+            drop(child.stdin.take());
+            let _ = child.wait();
+        }
+    }
+}
+pub fn icon() -> Result<image::RgbaImage> {
+    Ok(image::load_from_memory(include_bytes!("../assets/kikyo2.ico"))?.into_rgba8())
+}
+fn snapshot(path: &Path, text: &str) -> Result<crate::profile::Snapshot> {
+    #[cfg(target_os = "macos")]
+    use crate::macos::parse_selection;
+    #[cfg(windows)]
+    use crate::windows::parse_selection;
+    Ok(parse_selection(text)?.read(Some(path))?)
+}
+
+fn is_kky(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("kky"))
+}
+
+struct DefinitionParts<'a> {
+    table: String,
+    hidden: Vec<(usize, &'a str)>,
+    options: serde_json::Map<String, Value>,
+}
+
+fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
+    let mut options = serde_json::Map::new();
+    let mut table = String::new();
+    let mut hidden = Vec::new();
+    let mut section = false;
+    let mut visible_lines = 0;
+    for line in definition.split_inclusive('\n') {
+        let trimmed = line.trim();
+        section |= trimmed.starts_with('[') && trimmed.ends_with(']');
+        if kky
+            && let Some((key, value)) = trimmed
+                .strip_prefix(";@kikyo2")
+                .and_then(|line| line.split_once('='))
+        {
+            if key.trim() != "version" {
+                options.insert(key.trim().into(), json!(value.trim()));
+            }
+        } else if section && !trimmed.starts_with(';') {
+            table.push_str(line);
+            visible_lines += 1;
+        } else {
+            hidden.push((visible_lines, line));
+        }
+    }
+    DefinitionParts {
+        table,
+        hidden,
+        options,
+    }
+}
+
+fn inspect(path: &Path, text: &str) -> Result<Value> {
+    let mut snapshot = snapshot(path, text)?;
+    let effective = snapshot.inspect();
+    let (path, bytes) = snapshot.definition();
+    let mut report =
+        effective.unwrap_or_else(|error| json!({"layout":{"path":path},"definitionError":error}));
+    let definition = kikyo_core::legacy::decode(bytes)?;
+    let DefinitionParts { table, options, .. } = split_definition(&definition, is_kky(path));
+    let mut keys = report["keymapKeys"]
+        .take()
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    keys.extend(["extended1", "extended2", "extended3", "extended4"].map(Value::from));
+    report["definition"] = json!({
+        "table": table, "options": options, "kky": is_kky(path),
+        "keys": keys,
+        "original": base64::engine::general_purpose::STANDARD.encode(bytes),
+    });
+    Ok(report)
+}
+
+fn compose_definition(request: &Value, original: &[u8], kky: bool) -> Result<String> {
+    let table = request["table"].as_str().ok_or("配列表がありません")?;
+    let options = request["options"]
+        .as_object()
+        .ok_or("配列の設定値がありません")?;
+    if table
+        .lines()
+        .any(|line| line.trim_start().starts_with(";@kikyo2"))
+    {
+        return Err("同時打鍵・シフト・反復の設定は各入力欄で変更してください。".into());
+    }
+    let original = kikyo_core::legacy::decode(original)?;
+    let DefinitionParts { hidden, .. } = split_definition(&original, kky);
+    let mut hidden = hidden.into_iter().peekable();
+    let mut output = String::new();
+    let newline = if table.contains("\r\n") { "\r\n" } else { "\n" };
+    for (index, line) in table.split_inclusive('\n').enumerate() {
+        while let Some((_, comment)) = hidden.next_if(|(position, _)| *position == index) {
+            output.push_str(comment);
+            if !comment.ends_with('\n') {
+                output.push_str(newline);
+            }
+        }
+        output.push_str(line);
+    }
+    for (_, comment) in hidden {
+        if !output.is_empty() && !output.ends_with('\n') {
+            output.push_str(newline);
+        }
+        output.push_str(comment);
+    }
+    if !options.is_empty() {
+        if !output.ends_with('\n') {
+            output.push_str(newline);
+        }
+        output.push_str(";@kikyo2 version=1");
+        output.push_str(newline);
+        for (key, value) in options {
+            let value = value.as_str().ok_or("設定値が文字列ではありません")?;
+            if key.contains(['=', '\r', '\n']) || value.contains(['\r', '\n']) {
+                return Err("設定名と値は1行で指定してください。".into());
+            }
+            output.push_str(&format!(";@kikyo2 {key}={value}{newline}"));
+        }
+    }
+    Ok(output)
+}
+
+fn write_definition(path: &Path, settings: &str, request: &Value) -> Result<PathBuf> {
+    let mut snapshot = snapshot(path, settings)?;
+    let (target, bytes) = snapshot.definition();
+    let target = target.to_owned();
+    if request["definitionPath"].as_str().map(Path::new) != Some(target.as_path()) {
+        return Err("選択中の定義ファイルが変わりました。再読み込みしてください。".into());
+    }
+    if !is_kky(&target) {
+        return Err("定義を保存するには .kky として保存してください。".into());
+    }
+    let expected = base64::engine::general_purpose::STANDARD.decode(
+        request["original"]
+            .as_str()
+            .ok_or("定義ファイルを再読み込みしてください。")?,
+    )?;
+    if *bytes != expected {
+        return Err("定義ファイルが外部で変更されました。再読み込みしてください。".into());
+    }
+    let definition = compose_definition(request, &expected, true)?;
+    *bytes = kikyo_core::legacy::encode_edit(&definition, &expected)
+        .map_err(|_| "現在の文字コードで保存できません。.kky として別名保存してください。")?;
+    snapshot.compile_definition()?;
+    snapshot.compile()?;
+    let (_, bytes) = snapshot.definition();
+    crate::profile::save_file(&target, &expected, bytes)?;
+    Ok(target)
+}
+
+#[cfg(windows)]
+fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result<Option<PathBuf>> {
+    use std::os::windows::ffi::OsStringExt;
+    use tao::platform::windows::WindowExtWindows;
+    use windows_sys::Win32::UI::Controls::Dialogs::*;
+
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
+    let filter = wide(if save {
+        "Kikyo2 配列定義\0*.kky\0"
+    } else {
+        "配列ファイル\0*.kky;*.yab;*.bnz\0"
+    });
+    let title = wide(if save {
+        "配列定義を保存"
+    } else {
+        "配列定義を選択"
+    });
+    let extension = wide("kky");
+    let mut buffer = vec![0u16; 32768];
+    if save {
+        let default = wide("layout.kky");
+        buffer[..default.len()].copy_from_slice(&default);
+    }
+    let mut dialog = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: parent.map_or(std::ptr::null_mut(), |window| window.hwnd() as _),
+        lpstrFilter: filter.as_ptr(),
+        lpstrTitle: title.as_ptr(),
+        lpstrFile: buffer.as_mut_ptr(),
+        nMaxFile: buffer.len() as u32,
+        lpstrDefExt: if save {
+            extension.as_ptr()
+        } else {
+            std::ptr::null()
+        },
+        Flags: OFN_EXPLORER
+            | OFN_NOCHANGEDIR
+            | OFN_PATHMUSTEXIST
+            | if save {
+                OFN_OVERWRITEPROMPT
+            } else {
+                OFN_FILEMUSTEXIST
+            },
+        ..Default::default()
+    };
+    let selected = unsafe {
+        if save {
+            GetSaveFileNameW(&mut dialog)
+        } else {
+            GetOpenFileNameW(&mut dialog)
+        }
+    };
+    if selected != 0 {
+        let end = buffer
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(buffer.len());
+        return Ok(Some(std::ffi::OsString::from_wide(&buffer[..end]).into()));
+    }
+    let code = unsafe { CommDlgExtendedError() };
+    if code == 0 {
+        Ok(None)
+    } else {
+        Err(format!("ファイル選択ダイアログを開けませんでした（0x{code:04x}）。").into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result<Option<PathBuf>> {
+    let dialog = rfd::FileDialog::new();
+    let dialog = match parent {
+        Some(window) => dialog.set_parent(window),
+        None => dialog,
+    };
+    Ok(if save {
+        dialog
+            .set_title("配列定義を保存")
+            .add_filter("Kikyo2 配列定義", &["kky"])
+            .set_file_name("layout.kky")
+            .save_file()
+    } else {
+        dialog
+            .set_title("配列定義を選択")
+            .add_filter("配列ファイル", &["kky", "yab", "bnz"])
+            .pick_file()
+    })
+}
+
+fn handle(
+    path: &Path,
+    original: &mut String,
+    message: &str,
+    parent: Option<&tao::window::Window>,
+) -> Result<Value> {
+    let request: Value = serde_json::from_str(message)?;
+    let op = request["op"].as_str().ok_or("missing operation")?;
+    if op.starts_with("statistics-") {
+        return Ok(crate::telemetry::settings(path, op)?);
+    }
+    if matches!(op, "browse-add" | "browse-replace") {
+        let file = choose_definition(parent, false)?;
+        return Ok(json!({"file":file,"add":op=="browse-add"}));
+    }
+    if matches!(op, "new-definition" | "save-definition-as") {
+        let definition = if op == "new-definition" {
+            "; 新しい配列\n[ローマ字シフト無し]\n,,,,,,,,,,,,\n,,,,,,,,,,,\na,s,d,f,g,h,j,k,l,,,\n"
+                .to_owned()
+        } else {
+            let original = base64::engine::general_purpose::STANDARD.decode(
+                request["original"]
+                    .as_str()
+                    .ok_or("元の定義ファイルがありません")?,
+            )?;
+            compose_definition(&request, &original, request["sourceKky"] == true)?
+        };
+        let Some(target) = choose_definition(parent, true)? else {
+            return Ok(json!({"file":null}));
+        };
+        let target = if target.extension().is_none() {
+            target.with_extension("kky")
+        } else {
+            target
+        };
+        if !is_kky(&target) {
+            return Err("拡張子には .kky を指定してください。".into());
+        }
+        let bytes = [b"\xef\xbb\xbf".as_slice(), definition.as_bytes()].concat();
+        crate::profile::Snapshot::File {
+            path: target.clone(),
+            bytes: bytes.clone(),
+        }
+        .compile()?;
+        create_new(&target, &bytes)?;
+        return Ok(json!({"file":target,"add":true,"defined":true}));
+    }
+    if op == "write-definition" {
+        let settings = request["text"].as_str().ok_or("設定ファイルがありません")?;
+        write_definition(path, settings, &request)?;
+        return Ok(json!({"report":inspect(path, settings)?,"definitionSaved":true}));
+    }
+    #[cfg(target_os = "macos")]
+    use crate::macos::startup;
+    #[cfg(windows)]
+    use crate::windows_startup as startup;
+    if matches!(op, "enable" | "disable") {
+        let mut args = vec![op.into()];
+        if op == "enable" {
+            args.push(path.as_os_str().to_owned());
+        }
+        startup::run(&args)?;
+        return Ok(json!({"startup":startup::registered()?}));
+    }
+    if op == "load" {
+        let startup = startup::registered()?;
+        *original = fs::read_to_string(path)?;
+        return Ok(json!({"startup":startup,"text":original,"path":path,"windows":cfg!(windows)}));
+    }
+    let text = request["text"].as_str().ok_or("missing settings")?;
+    let report = inspect(path, text)?;
+    if op == "save" {
+        if let Some(error) = report["definitionError"].as_str() {
+            return Err(error.to_owned().into());
+        }
+        crate::profile::save_selection(path, original, text).map_err(|e| {
+            format!("保存できません。外部で変更された場合は再読込してください。 {e}")
+        })?;
+        *original = text.to_owned();
+    }
+    Ok(json!({"report":report,"saved":op=="save"}))
+}
+
+pub fn run(path: PathBuf, resident: bool) -> Result<()> {
+    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = events.create_proxy();
+    let capture_proxy = events.create_proxy();
+    if resident {
+        let control = events.create_proxy();
+        std::thread::spawn(move || {
+            use std::io::Read;
+            while std::io::stdin().read_exact(&mut [0]).is_ok() {
+                if control.send_event("focus".into()).is_err() {
+                    return;
+                }
+            }
+            let _ = control.send_event("exit".into());
+        });
+    }
+    let img = icon()?;
+    let (w, h) = img.dimensions();
+    let window = WindowBuilder::new()
+        .with_title("Kikyo2 設定")
+        .with_window_icon(Some(Icon::from_rgba(img.into_raw(), w, h)?))
+        .with_inner_size(LogicalSize::new(888., 656.))
+        .with_min_inner_size(LogicalSize::new(610., 460.))
+        .build(&events)?;
+    let mut original = String::new();
+    let mut capturing = false;
+    let mut context = wry::WebContext::new(Some(std::env::temp_dir().join("Kikyo2-WebView")));
+    let view = wry::WebViewBuilder::new_with_web_context(&mut context)
+        .with_html(
+            include_str!("settings.html").replace(
+                "ICON_DATA",
+                &base64::engine::general_purpose::STANDARD
+                    .encode(include_bytes!("../assets/kikyo2.ico")),
+            ),
+        )
+        .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:text/html"))
+        .with_ipc_handler(move |msg| {
+            let _ = proxy.send_event(msg.body().clone());
+        })
+        .build(&window)?;
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+
+        match event {
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                if view.evaluate_script("typeof requestClose==='function'?requestClose():window.ipc.postMessage('exit')").is_err(){*flow=ControlFlow::Exit;}
+            },
+            Event::UserEvent(msg) if msg == "focus" => {
+                window.set_minimized(false);
+                window.set_focus();
+            }
+            Event::UserEvent(msg) if msg == "exit" => *flow = ControlFlow::Exit,
+            Event::UserEvent(msg) if msg == "capture-target" => {
+                if !capturing {
+                    capturing = true;
+                    let proxy = capture_proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3));
+                        let _ = proxy.send_event("capture-target-now".into());
+                    });
+                }
+            }
+            Event::UserEvent(msg) if msg == "capture-target-now" => {
+                capturing = false;
+                #[cfg(windows)]
+                use crate::windows_exclusions::foreground_target;
+                #[cfg(target_os = "macos")]
+                use crate::macos::foreground_target;
+                let response = match foreground_target() {
+                    Some(target) => json!({"target":target}),
+                    None => json!({"error":"対象を取得できません。別のアプリを前面にしてください。"}),
+                };
+                let _ = view.evaluate_script(&format!("receive({response})"));
+            }
+            Event::UserEvent(msg) => {
+                let response = handle(&path, &mut original, &msg, Some(&window))
+                    .unwrap_or_else(|e| json!({"error":e.to_string()}));
+                let _ = view.evaluate_script(&format!("receive({response})"));
+            }
+            _ => (),
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const DEFAULT: &str = "active-layout=shingeta\n[layout.shingeta]\nprofile=shingeta\n[layout.kana]\nprofile=shingeta-kana\n[layout.horizontal]\nprofile=naginata-horizontal\n[layout.vertical]\nprofile=naginata-vertical\n";
+
+    #[test]
+    fn bundled_registrations_and_icon_load() {
+        assert!(icon().unwrap().width() >= 32);
+        for id in ["shingeta", "kana", "horizontal", "vertical"] {
+            let text =
+                DEFAULT.replacen("active-layout=shingeta", &format!("active-layout={id}"), 1);
+            assert_eq!(
+                inspect(Path::new("settings.ini"), &text).unwrap()["registration"],
+                id
+            );
+        }
+    }
+    #[test]
+    fn definition_write_preserves_utf16_and_rejects_conflicts_and_invalid_tables() {
+        let dir = std::env::temp_dir().join(format!(
+            "kikyo-definition-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        let target = dir.join("edit.kky");
+        let settings = "layout=edit.kky\n";
+        let table = "[ローマ字シフト無し]\r\na,b,c\r\n";
+        let source =
+            "; 配列\r\n配列の情報\r\n\r\n[ローマ字シフト無し]\r\n; 配列表の説明\r\na,b,c\r\n";
+        let bytes = kikyo_core::legacy::encode_edit(source, &[0xff, 0xfe]).unwrap();
+        fs::write(&target, &bytes).unwrap();
+        let read = inspect(&path, settings).unwrap();
+        assert_eq!(read["definition"]["table"], table);
+        let mut request = json!({
+            "table": table.replace("a,b,c", "d,b,c"),
+            "definitionPath": read["layout"]["path"],
+            "original": read["definition"]["original"],
+            "options": {"character.continuous": "true"}
+        });
+        write_definition(&path, settings, &request).unwrap();
+        let revised = fs::read(&target).unwrap();
+        assert_eq!(&revised[..2], &[0xff, 0xfe]);
+        let read = inspect(&path, settings).unwrap();
+        assert_eq!(read["definition"]["table"], request["table"]);
+        assert!(
+            kikyo_core::legacy::decode(&revised)
+                .unwrap()
+                .starts_with(&source.replace("a,b,c", "d,b,c"))
+        );
+        assert_eq!(read["character"]["continuous"]["source"]["kind"], "layout");
+        assert!(write_definition(&path, settings, &request).is_err());
+        request["original"] = read["definition"]["original"].clone();
+        request["table"] = json!("[存在しない面]\n");
+        assert!(write_definition(&path, settings, &request).is_err());
+        assert_eq!(fs::read(&target).unwrap(), revised);
+        fs::remove_file(target).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn preview_reset_and_conflict_do_not_overwrite_settings() {
+        let dir = std::env::temp_dir().join(format!(
+            "kikyo-ui-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        fs::write(&path, DEFAULT).unwrap();
+        let mut original = String::new();
+        handle(&path, &mut original, r#"{"op":"load"}"#, None).unwrap();
+        let change = DEFAULT.replace(
+            "profile=shingeta\n",
+            "profile=shingeta\ndisplay-name=普段用 = 新下駄\noverride.character.continuous=true\n",
+        );
+        let mut request = |op: &str, text: &str| {
+            handle(
+                &path,
+                &mut original,
+                &json!({"op":op,"text":text}).to_string(),
+                None,
+            )
+        };
+        assert_eq!(
+            request("preview", &change).unwrap()["report"]["character"]["continuous"]["value"],
+            true
+        );
+        assert!(request("save", "active-layout=missing").is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT);
+        request("save", &change).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), change);
+        assert_eq!(
+            request("save", DEFAULT).unwrap()["report"]["character"]["continuous"]["source"]["kind"],
+            "default"
+        );
+        fs::write(&path, "# external").unwrap();
+        assert!(request("save", &change).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "# external");
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+}

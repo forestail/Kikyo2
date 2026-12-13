@@ -14,6 +14,9 @@ struct HeldThumb {
 /// Shared recognition and held-plane routing. The platform owns event timing,
 /// focus and injection, while this state owns all captured thumb releases.
 pub(crate) struct Typing {
+    name: std::sync::Arc<str>,
+    recorder: Option<crate::telemetry::Recorder>,
+    commits: Option<Vec<crate::telemetry::Commit>>,
     engine: Engine<Cell>,
     timing: Timing,
     base: Option<Layout<Cell>>,
@@ -25,15 +28,24 @@ pub(crate) struct Typing {
     repeat_assigned: bool,
     repeat_unassigned: bool,
     character_keys: BTreeSet<Key>,
+    pinky_shifts: BTreeSet<Key>,
 }
 
 impl Typing {
     pub fn new(planes: Planes, context: Context) -> Self {
+        let pinky_shifts = planes.pinky_shifts.iter().map(|thumb| thumb.key).collect();
         Self {
+            name: planes.name,
+            recorder: None,
+            commits: None,
             engine: Engine::new(planes.base, planes.timing, context),
             timing: planes.timing,
             base: None,
-            thumbs: planes.thumbs,
+            thumbs: planes
+                .thumbs
+                .into_iter()
+                .chain(planes.pinky_shifts)
+                .collect(),
             held: Vec::new(),
             prefix_down: None,
             prefix_table: None,
@@ -41,6 +53,7 @@ impl Typing {
             repeat_assigned: planes.repeat_assigned,
             repeat_unassigned: planes.repeat_unassigned,
             character_keys: planes.character_keys,
+            pinky_shifts,
         }
     }
 
@@ -49,15 +62,27 @@ impl Typing {
     }
 
     pub fn replace(&mut self, planes: Planes) {
+        self.name = planes.name;
         self.clear_prefix();
         self.engine.replace_layout(planes.base, planes.timing);
         self.timing = planes.timing;
         self.base = None;
         self.thumbs = planes.thumbs;
+        self.pinky_shifts = planes.pinky_shifts.iter().map(|thumb| thumb.key).collect();
+        self.thumbs.extend(planes.pinky_shifts);
         self.held.clear();
         self.repeat_assigned = planes.repeat_assigned;
         self.repeat_unassigned = planes.repeat_unassigned;
         self.character_keys = planes.character_keys;
+    }
+
+    pub fn is_pinky_shift(&self, key: Key) -> bool {
+        self.pinky_shifts.contains(&key)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn has_pinky_shift(&self) -> bool {
+        !self.pinky_shifts.is_empty()
     }
 
     pub fn cancel_layers(&mut self) {
@@ -88,7 +113,58 @@ impl Typing {
             && matches!(input, Input::Repeat(key) if self.character_keys.contains(&key))
     }
 
+    pub fn start_statistics(&mut self, path: &std::path::Path) {
+        match crate::telemetry::Recorder::start(path) {
+            Ok(recorder) => self.recorder = Some(recorder),
+            Err(error) => eprintln!("Kikyo2 statistics: {error}"),
+        }
+    }
+
     pub fn step(
+        &mut self,
+        at: Time,
+        context: Context,
+        input: Input,
+        mut output: impl FnMut(&[KeyStroke]),
+    ) -> bool {
+        let flags = self
+            .recorder
+            .as_ref()
+            .map_or(0, |recorder| recorder.flags());
+        if flags == 0 {
+            return self.process(at, context, input, output);
+        }
+        if flags & crate::telemetry::TRACE != 0 {
+            self.commits = Some(Vec::new());
+            self.engine.start_diagnostics();
+        }
+        let mut count = 0;
+        let captured = self.process(at, context, input, |strokes| {
+            count += strokes
+                .iter()
+                .map(|stroke| match &stroke.key {
+                    KeySpec::DirectString(text) => text.chars().count(),
+                    _ => 1,
+                })
+                .sum::<usize>();
+            output(strokes);
+        });
+        if let Some(recorder) = &self.recorder {
+            let commits = self.commits.take().unwrap_or_default();
+            let diagnostics = self.engine.finish_diagnostics();
+            recorder.record(
+                &self.name,
+                at,
+                input,
+                context,
+                (captured, count, commits, diagnostics),
+                flags,
+            );
+        }
+        captured
+    }
+
+    fn process(
         &mut self,
         at: Time,
         context: Context,
@@ -199,6 +275,13 @@ impl Typing {
             .expect("monotonic input clock");
         for decision in step.decisions {
             let definition = self.engine.definition(decision.definition);
+            if let Some(commits) = &mut self.commits {
+                commits.push(crate::telemetry::Commit {
+                    at: decision.at,
+                    keys: definition.keys.iter().map(|key| key.0).collect(),
+                    repeat: decision.repeat,
+                });
+            }
             if (!decision.repeat || self.repeat_assigned || definition.repeat_on_hold)
                 && let Cell::Sequence(strokes) = &definition.action
             {
@@ -252,6 +335,43 @@ mod tests {
             output.extend(strokes.iter().map(|stroke| stroke.key.clone()));
         });
         (intercept, output)
+    }
+
+    #[test]
+    fn shingeta_pinky_shift_emits_uppercase_ime_keystrokes() {
+        let a = physical_key(0x1e, false);
+        for scan in [0x2a, 0x36] {
+            let shift = physical_key(scan, false);
+            let planes = Snapshot::File {
+                path: "新下駄配列.kky".into(),
+                bytes: include_bytes!("../../../layout/新下駄配列.kky").to_vec(),
+            }
+            .compile()
+            .unwrap();
+            let mut typing = Typing::new(planes, ACTIVE);
+            let mut output = Vec::new();
+            for (at, input) in [
+                (0, Input::Down(shift)),
+                (500_000, Input::Down(a)),
+                (520_000, Input::Up(a)),
+                (530_000, Input::Down(a)),
+                (550_000, Input::Up(a)),
+                (560_000, Input::Up(shift)),
+            ] {
+                typing.step(at, ACTIVE, input, |strokes| {
+                    output.extend_from_slice(strokes)
+                });
+            }
+            assert_eq!(
+                output.iter().map(|stroke| &stroke.key).collect::<Vec<_>>(),
+                [&KeySpec::Char('A'), &KeySpec::Char('A')]
+            );
+            assert_eq!(send(&mut typing, ACTIVE, 570_000, Input::Down(a)).1, vec![]);
+            assert_eq!(
+                send(&mut typing, ACTIVE, 580_000, Input::Up(a)).1,
+                vec![KeySpec::Char('n'), KeySpec::Char('o')]
+            );
+        }
     }
 
     #[test]
@@ -420,7 +540,7 @@ mod tests {
         let table = "[ローマ字シフト無し]\na,b,c,d\n[ローマ字左親指シフト]\nx,,\"\"\n<1>\n,y\n";
         let snapshot = Snapshot::File {
             path: "prefix.kky".into(),
-            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}").into_bytes(),
+            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}{FIXED}").into_bytes(),
         };
         let three = physical_key(0x04, false);
         let four = physical_key(0x05, false);
@@ -504,10 +624,11 @@ mod tests {
     }
 
     const CHORD: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native\n";
+    const FIXED: &str = ";@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n";
 
     #[test]
     fn timed_thumb_uses_the_common_inclusive_window_and_is_consumed_once() {
-        let mut typing = Typing::new(compile(CHORD).unwrap(), ACTIVE);
+        let mut typing = Typing::new(compile(&format!("{CHORD}{FIXED}")).unwrap(), ACTIVE);
         for (time, input, expected) in [
             (0, Input::Down(SPACE), vec![]),
             (25_000, Input::Down(ONE), vec![]),
@@ -523,7 +644,7 @@ mod tests {
 
     #[test]
     fn timed_thumb_tap_waits_for_release_without_blocking_later_letters() {
-        let mut typing = Typing::new(compile(CHORD).unwrap(), ACTIVE);
+        let mut typing = Typing::new(compile(&format!("{CHORD}{FIXED}")).unwrap(), ACTIVE);
         for (time, input, expected) in [
             (0, Input::Down(SPACE), vec![]),
             (26_000, Input::Down(ONE), vec![]),
@@ -577,7 +698,8 @@ mod tests {
         for (mode, trigger_mode) in [("held", false), ("prefix", true), ("chord", false)] {
             let snapshot = Snapshot::File {
                 path: "extended.kky".into(),
-                bytes: format!("{table}{settings};@kikyo2 thumb.ext1.mode={mode}").into_bytes(),
+                bytes: format!("{table}{settings}{FIXED};@kikyo2 thumb.ext1.mode={mode}")
+                    .into_bytes(),
             };
             let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
             assert!(send(&mut typing, ACTIVE, 0, Input::Down(f1)).0);
@@ -607,7 +729,7 @@ mod tests {
     #[test]
     fn timed_thumb_repeats_without_extra_release_output_in_all_timing_modes() {
         for timing in [
-            "",
+            FIXED,
             ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n",
             ";@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=50\n",
         ] {
@@ -648,7 +770,10 @@ mod tests {
 
     #[test]
     fn expired_timed_thumb_waits_for_other_pending_output_before_repeating() {
-        let mut typing = Typing::new(compile(&format!("{CHORD}{THUMB_REPEAT}")).unwrap(), ACTIVE);
+        let mut typing = Typing::new(
+            compile(&format!("{CHORD}{THUMB_REPEAT}{FIXED}")).unwrap(),
+            ACTIVE,
+        );
         for (at, input, expected) in [
             (0, Input::Down(SPACE), vec![]),
             (490_000, Input::Down(ONE), vec![]),

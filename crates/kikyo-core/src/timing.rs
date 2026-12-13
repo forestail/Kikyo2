@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{Press, PressId, State, Time};
+use crate::{CandidateRejection, Press, PressId, State, Time};
 
 /// Ratio thresholds are integer percentages. Fixed timing uses microseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -11,7 +11,7 @@ pub enum Timing {
 }
 
 pub(crate) enum Status {
-    Rejected,
+    Rejected(CandidateRejection),
     Waiting(Option<Time>),
     Ready,
 }
@@ -46,17 +46,17 @@ impl Timing {
         }
         let skew = last.0 - first.0;
         if common_end.is_some_and(|end| end <= common_start) {
-            return Status::Rejected;
+            return Status::Rejected(CandidateRejection::NoOverlap);
         }
         if missing {
             if common_end.is_some() {
-                return Status::Rejected;
+                return Status::Rejected(CandidateRejection::ReleasedBeforeCompletion);
             }
             return match self {
                 Self::Fixed { max_skew, .. } => {
                     let close = first.0.saturating_add(max_skew);
                     if now > close {
-                        Status::Rejected
+                        Status::Rejected(CandidateRejection::PressWindow)
                     } else {
                         Status::Waiting(close.checked_add(1))
                     }
@@ -71,13 +71,13 @@ impl Timing {
                 min_overlap,
             } => {
                 if skew > max_skew {
-                    return Status::Rejected;
+                    return Status::Rejected(CandidateRejection::PressWindow);
                 }
                 let Some(ready) = common_start.checked_add(min_overlap.max(1)) else {
-                    return Status::Rejected;
+                    return Status::Rejected(CandidateRejection::ClockLimit);
                 };
                 if common_end.is_some_and(|end| end < ready) {
-                    Status::Rejected
+                    Status::Rejected(CandidateRejection::MinimumOverlap)
                 } else if now >= ready {
                     Status::Ready
                 } else {
@@ -90,7 +90,7 @@ impl Timing {
                 match common_start.checked_add(1) {
                     Some(ready) if now < ready => Status::Waiting(Some(ready)),
                     Some(_) => Status::Ready,
-                    None => Status::Rejected,
+                    None => Status::Rejected(CandidateRejection::ClockLimit),
                 }
             }
             Self::Overlap { minimum_percent } => {
@@ -108,12 +108,12 @@ impl Timing {
                     return Status::Waiting(None);
                 };
                 if end <= last.0 {
-                    return Status::Rejected;
+                    return Status::Rejected(CandidateRejection::NoOverlap);
                 }
                 if now == common_start {
                     return match common_start.checked_add(1) {
                         Some(ready) => Status::Waiting(Some(ready)),
-                        None => Status::Rejected,
+                        None => Status::Rejected(CandidateRejection::ClockLimit),
                     };
                 }
                 compare(skew, end - first.0, |part, total| {
@@ -128,6 +128,6 @@ fn compare(part: Time, total: Time, test: impl FnOnce(u128, u128) -> bool) -> St
     if test(u128::from(part) * 100, u128::from(total)) {
         Status::Ready
     } else {
-        Status::Rejected
+        Status::Rejected(CandidateRejection::Ratio)
     }
 }

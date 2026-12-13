@@ -3,6 +3,7 @@
 pub mod legacy;
 mod timing;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use timing::Status;
@@ -117,6 +118,37 @@ pub struct Decision {
     pub repeat: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidateRejection {
+    NoOverlap,
+    ReleasedBeforeCompletion,
+    PressWindow,
+    MinimumOverlap,
+    Ratio,
+    ClockLimit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidateStatus {
+    WaitingForKeys,
+    WaitingForTiming,
+    Ready,
+    Rejected(CandidateRejection),
+}
+
+#[derive(Debug)]
+pub struct CandidateReport {
+    pub at: Time,
+    pub keys: Vec<Key>,
+    pub status: CandidateStatus,
+}
+
+#[derive(Debug, Default)]
+pub struct Diagnostics {
+    pub candidates: Vec<CandidateReport>,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Step {
     pub intercept: bool,
@@ -154,6 +186,7 @@ pub struct Engine<A> {
     latest_down: Option<PressId>,
     deadline: Option<Time>,
     presses: BTreeMap<PressId, Press>,
+    diagnostics: Option<RefCell<Diagnostics>>,
     // None denotes a press canceled at a context/layout boundary.
     held: BTreeMap<Key, Option<PressId>>,
 }
@@ -171,8 +204,20 @@ impl<A> Engine<A> {
             latest_down: None,
             deadline: None,
             presses: BTreeMap::new(),
+            diagnostics: None,
             held: BTreeMap::new(),
         }
+    }
+
+    /// Collect a bounded set of candidate observations until taken by the caller.
+    pub fn start_diagnostics(&mut self) {
+        self.diagnostics = Some(RefCell::new(Diagnostics::default()));
+    }
+
+    pub fn finish_diagnostics(&mut self) -> Diagnostics {
+        self.diagnostics
+            .take()
+            .map_or_else(Diagnostics::default, RefCell::into_inner)
     }
 
     pub fn layout(&self) -> &Layout<A> {
@@ -546,8 +591,26 @@ impl Candidates {
     ) {
         let (layout, index) = entry;
         let rule = layout.definition(index);
+        if let Some(diagnostics) = &engine.diagnostics {
+            let mut diagnostics = diagnostics.borrow_mut();
+            if diagnostics.candidates.len() < 64 {
+                let status = match status {
+                    Status::Rejected(reason) => CandidateStatus::Rejected(reason),
+                    Status::Waiting(_) if missing => CandidateStatus::WaitingForKeys,
+                    Status::Waiting(_) => CandidateStatus::WaitingForTiming,
+                    Status::Ready => CandidateStatus::Ready,
+                };
+                diagnostics.candidates.push(CandidateReport {
+                    at: engine.now,
+                    keys: rule.keys.clone(),
+                    status,
+                });
+            } else {
+                diagnostics.truncated = true;
+            }
+        }
         match status {
-            Status::Rejected => {}
+            Status::Rejected(_) => {}
             Status::Waiting(deadline) => {
                 self.complete_chord_waiting |= !missing && rule.keys.len() > 1;
                 if rule.on_release {

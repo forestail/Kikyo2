@@ -1,4 +1,7 @@
-use kikyo_core::{Context, Decision, Definition, Engine, Input, Key, Layout, Timing};
+use kikyo_core::{
+    CandidateRejection, CandidateStatus, Context, Decision, Definition, Engine, Input, Key, Layout,
+    Timing,
+};
 
 const ACTIVE: Context = Context {
     generation: 0,
@@ -95,6 +98,21 @@ fn shingeta_compares_chord_split_and_rollover_merge() {
             expected
         );
     }
+    let mut traced = engine(OVERLAP, &definitions);
+    traced.start_diagnostics();
+    let actual = replay(&mut traced, &input);
+    assert_eq!(actual, replay(&mut engine(OVERLAP, &definitions), &input));
+    assert!(
+        traced
+            .finish_diagnostics()
+            .candidates
+            .iter()
+            .any(|candidate| {
+                candidate.at == 175_000
+                    && candidate.keys == [key('a'), key('o')]
+                    && candidate.status == CandidateStatus::Rejected(CandidateRejection::Ratio)
+            })
+    );
     let rollover = [
         (0, down('a')),
         (60, down('o')),

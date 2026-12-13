@@ -146,6 +146,33 @@ impl Exclusions {
     }
 }
 
+pub(crate) fn foreground_target() -> Option<TargetExclusion> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let window = unsafe { GetForegroundWindow() };
+    if window.is_null() {
+        return None;
+    }
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    if pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    let app = process_path(pid)?;
+    let len = unsafe { GetWindowTextLengthW(window) };
+    let mut title = vec![0u16; len as usize + 1];
+    let count = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+    let mut class = [0u16; 256];
+    let class_count = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) };
+    if unsafe { GetForegroundWindow() } != window {
+        return None;
+    }
+    Some(TargetExclusion {
+        app,
+        title: String::from_utf16_lossy(&title[..count as usize]),
+        class: String::from_utf16_lossy(&class[..class_count as usize]),
+    })
+}
+
 fn process_path(pid: u32) -> Option<String> {
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);

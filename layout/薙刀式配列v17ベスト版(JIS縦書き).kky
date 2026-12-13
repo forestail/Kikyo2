@@ -323,3 +323,9 @@ C終,"／",無,Cｓ,／,無,無,無,無,無,無,無
 "",め,り,ね,S下,S上,さ,よ,え,ゆ,｀,｝
 せ,め,に,ま,ち,や,の,も,つ,ふ,＊,｛
 ほ,ひ,を,，,ぬ,お,．入,む,わ,れ,＿
+
+;@kikyo2 version=1
+;@kikyo2 character.continuous=true
+;@kikyo2 thumb.left.key=space
+;@kikyo2 thumb.left.mode=held
+;@kikyo2 thumb.left.tap=space

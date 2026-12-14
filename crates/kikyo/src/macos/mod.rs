@@ -644,6 +644,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let path = path.ok_or("missing settings path")?;
     state.typing.start_statistics(&path);
     let tray = tray::Tray::start(&path, state.settings.enabled)?;
+    tray.set_layout_label(&initial.layout_label);
     if needs_settings {
         tray.open_settings();
     }
@@ -730,13 +731,14 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     state.invalidate(false);
                     tray.set_enabled(state.settings.enabled);
                 }
-                tray::Action::Next => updates.request_next(),
+                tray::Action::Select(id) => updates.request_select(id),
                 tray::Action::Reload => updates.request_reload(),
             }
         }
         if let Some(Ok(update)) = updates.latest() {
             state.settings.always = update.ime == LiveIme::Always;
             state.replace(update.planes);
+            tray.set_layout_label(&update.layout_label);
         }
         if let Ok(latest) = shared.try_read() {
             sample = latest.clone();

@@ -11,7 +11,7 @@ use std::{mem, ptr, thread};
 use crate::profile::{LiveIme, Planes, Selection, Updates};
 use crate::typing::Typing;
 use crate::windows_exclusions::{Exclusions, Rule};
-use crate::windows_tray::{NEXT_LAYOUT, RELOAD_LAYOUT, Tray};
+use crate::windows_tray::Tray;
 use kikyo_core::legacy::{KeySpec, Modifiers, physical_key};
 use kikyo_core::{Context, Input, Key};
 use windows_sys::Win32::Foundation::*;
@@ -22,7 +22,6 @@ const INJECTED_BY_KIKYO: usize = 0x4B49_4B32;
 const WM_STOP: u32 = WM_APP + 1;
 const WM_INPUT_READY: u32 = WM_APP + 2;
 const WM_SET_ENABLED: u32 = WM_APP + 3;
-const WM_LAYOUT_COMMAND: u32 = WM_APP + 4;
 const HOTKEY_BASE: i32 = 1;
 const IMC_GETOPENSTATUS: usize = 5;
 const IMC_SETOPENSTATUS: usize = 6;
@@ -740,19 +739,6 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             STATE.with(|slot| slot.replace(None));
             return Err(error.into());
         }
-        let tray = Tray::start(
-            MAIN_THREAD.load(Relaxed),
-            WM_SET_ENABLED,
-            WM_STOP,
-            enabled,
-            path.is_some().then_some(WM_LAYOUT_COMMAND),
-            path.clone(),
-        );
-        if let Err(error) = &tray {
-            eprintln!("Kikyo2: could not create the notification area window: {error}");
-        } else if needs_settings {
-            crate::windows_tray::activate();
-        }
         let hook = SetWindowsHookExW(
             WH_KEYBOARD_LL,
             Some(keyboard_hook),
@@ -805,11 +791,28 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             })
         });
         let thread_id = MAIN_THREAD.load(Relaxed);
-        let updates = path.map(|path| {
+        let layout_label = initial.layout_label.clone();
+        let updates = path.clone().map(|path| {
             Updates::watch(path, initial, parse_live, move || {
                 PostThreadMessageW(thread_id, WM_NULL, 0, 0);
             })
         });
+        let tray = Tray::start(
+            MAIN_THREAD.load(Relaxed),
+            WM_SET_ENABLED,
+            WM_STOP,
+            enabled,
+            updates.as_ref().map(Updates::tray_sender),
+            path.clone(),
+        );
+        if let Err(error) = &tray {
+            eprintln!("Kikyo2: could not create the notification area window: {error}");
+        } else if let Ok(tray) = &tray {
+            tray.set_layout_label(layout_label);
+            if needs_settings {
+                crate::windows_tray::activate();
+            }
+        }
         eprintln!("Kikyo2 running. Ctrl+C to stop.");
         for (action, shortcut) in shortcuts {
             use crate::shortcuts::Action;
@@ -909,16 +912,6 @@ fn event_loop(
                 }
                 continue;
             }
-            if message.hwnd.is_null() && message.message == WM_LAYOUT_COMMAND {
-                if let Some(updates) = updates {
-                    match message.wParam {
-                        NEXT_LAYOUT => updates.request_next(),
-                        RELOAD_LAYOUT => updates.request_reload(),
-                        _ => {}
-                    }
-                }
-                continue;
-            }
             if message.hwnd.is_null() && message.message == WM_SET_ENABLED {
                 STATE.with(|slot| {
                     slot.borrow_mut()
@@ -941,6 +934,9 @@ fn event_loop(
                 state.settings.ime = update.ime;
                 ime_method.store(update.ime as u32, Relaxed);
                 state.replace(update.planes);
+                if let Some(tray) = tray {
+                    tray.set_layout_label(update.layout_label);
+                }
             }
             state.update_context(state.shortcuts_held(None));
             state.step(Input::Clock);
@@ -1255,9 +1251,11 @@ mod tests {
     fn native_hook_recognizes_external_kky_timed_thumb_and_late_tap() {
         check_native_layout(
             "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native",
-            "ba ",
+            "bba ",
             &[
                 (40, &[(0x39, false), (0x02, false)]),
+                (35, &[(0x02, true), (0x39, true)]),
+                (40, &[(0x02, false), (0x39, false)]),
                 (35, &[(0x02, true), (0x39, true)]),
                 (80, &[(0x39, false)]),
                 (25, &[(0x02, false), (0x02, true)]),

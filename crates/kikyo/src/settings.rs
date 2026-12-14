@@ -50,10 +50,15 @@ pub fn default_path() -> Result<PathBuf> {
 pub struct Panel {
     path: PathBuf,
     child: Option<Child>,
+    layout_label: Option<std::sync::Arc<str>>,
 }
 impl Panel {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, child: None }
+        Self {
+            path,
+            child: None,
+            layout_label: None,
+        }
     }
 
     pub fn open(&mut self, enabled: bool, on_toggle: impl Fn() + Send + 'static) -> Result<()> {
@@ -82,6 +87,9 @@ impl Panel {
             .spawn()?;
         if let Some(pipe) = child.stdin.as_mut() {
             let _ = pipe.write_all(&[if enabled { b'E' } else { b'P' }]);
+            if let Some(label) = &self.layout_label {
+                let _ = writeln!(pipe, "L{}", json!(&**label));
+            }
             let _ = pipe.flush();
         }
         if let Some(mut stdout) = child.stdout.take() {
@@ -96,6 +104,20 @@ impl Panel {
         }
         self.child = Some(child);
         Ok(())
+    }
+
+    pub fn set_layout_label(&mut self, label: std::sync::Arc<str>) {
+        use std::io::Write;
+        if self.layout_label.as_ref() == Some(&label) {
+            return;
+        }
+        if let Some(child) = &mut self.child
+            && let Some(pipe) = child.stdin.as_mut()
+        {
+            let _ = writeln!(pipe, "L{}", json!(&*label));
+            let _ = pipe.flush();
+        }
+        self.layout_label = Some(label);
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -493,13 +515,27 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     if resident {
         let control = events.create_proxy();
         std::thread::spawn(move || {
-            use std::io::Read;
+            use std::io::{BufRead, Read};
+            let mut input = std::io::stdin().lock();
             let mut byte = [0u8];
-            while std::io::stdin().read_exact(&mut byte).is_ok() {
+            while input.read_exact(&mut byte).is_ok() {
                 let event = match byte[0] {
                     b'F' => "focus",
                     b'E' => "resident-enabled",
                     b'P' => "resident-paused",
+                    b'L' => {
+                        let mut label = String::new();
+                        if !matches!(input.read_line(&mut label), Ok(1..)) {
+                            break;
+                        }
+                        if control
+                            .send_event(format!("resident-layout {label}"))
+                            .is_err()
+                        {
+                            return;
+                        }
+                        continue;
+                    }
                     _ => continue,
                 };
                 if control.send_event(event.into()).is_err() {
@@ -514,12 +550,14 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     let window = WindowBuilder::new()
         .with_title("Kikyo2 設定")
         .with_window_icon(Some(Icon::from_rgba(img.into_raw(), w, h)?))
-        .with_inner_size(LogicalSize::new(960., 700.))
+        // Fits the 650px keyboard grid, including the sidebar, padding, and scrollbars.
+        .with_inner_size(LogicalSize::new(1064., 700.))
         .with_min_inner_size(LogicalSize::new(680., 500.))
         .build(&events)?;
     let mut original = String::new();
     let mut capturing = false;
     let mut resident_enabled: Option<bool> = None;
+    let mut resident_layout: Option<String> = None;
     let mut context = wry::WebContext::new(Some(std::env::temp_dir().join("Kikyo2-WebView")));
     let view = wry::WebViewBuilder::new_with_web_context(&mut context)
         .with_html(
@@ -553,6 +591,13 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
                 resident_enabled = Some(enabled);
                 let response = json!({"residentEnabled": enabled});
                 let _ = view.evaluate_script(&format!("receive({response})"));
+            }
+            Event::UserEvent(msg) if msg.starts_with("resident-layout ") => {
+                if let Ok(label) = serde_json::from_str::<String>(&msg["resident-layout ".len()..]) {
+                    let response = json!({"residentLayout": label});
+                    resident_layout = Some(label);
+                    let _ = view.evaluate_script(&format!("receive({response})"));
+                }
             }
             Event::UserEvent(msg) if msg == "toggle-resident" => {
                 if resident {
@@ -592,6 +637,9 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
                     && let Some(obj) = response.as_object_mut()
                 {
                     obj.insert("residentEnabled".into(), json!(resident_enabled));
+                    if let Some(label) = &resident_layout {
+                        obj.insert("residentLayout".into(), json!(label));
+                    }
                 }
                 let _ = view.evaluate_script(&format!("receive({response})"));
             }

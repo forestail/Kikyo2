@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
@@ -44,13 +45,33 @@ pub(crate) struct Selection {
     legacy_defaults: ProfileOptions,
     keymap: Option<String>,
 
-    next_registration: Option<(usize, String)>,
+    active_line: usize,
+    layouts: Vec<RegisteredLayout>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RegisteredLayout {
+    pub id: String,
+    pub label: String,
+    pub active: bool,
+}
+
+pub(crate) fn tray_layouts(path: &Path) -> Vec<RegisteredLayout> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| {
+            Selection::settings(&text)
+                .ok()
+                .map(|(selection, _)| selection.layouts)
+        })
+        .unwrap_or_default()
 }
 
 type Setting<'a> = (&'a str, &'a str, Location);
 
 struct Registration<'a> {
     header: Location,
+    display_name: Option<&'a str>,
     selection: Selection,
     overrides: Vec<Setting<'a>>,
 }
@@ -89,6 +110,7 @@ impl Selection {
                         id,
                         Registration {
                             header: at,
+                            display_name: None,
                             selection: Self::default(),
                             overrides: Vec::new(),
                         },
@@ -115,9 +137,11 @@ impl Selection {
                             ..at
                         },
                     ));
-                } else if key != "display-name"
-                    && !entry.selection.parse(key, value).map_err(invalid)?
-                {
+                } else if key == "display-name" {
+                    if entry.display_name.is_none() {
+                        entry.display_name = Some(value);
+                    }
+                } else if !entry.selection.parse(key, value).map_err(invalid)? {
                     return Err(invalid(
                         "expected profile, layout, keymap, display-name or override.* in a layout registration",
                     ));
@@ -163,17 +187,9 @@ impl Selection {
             ));
         }
 
-        let next_registration = {
-            let current_line = registrations[active_id].header.line;
-            registrations
-                .iter()
-                .filter(|(id, _)| **id != active_id)
-                .min_by_key(|(_, entry)| {
-                    let line = entry.header.line;
-                    (line < current_line, line)
-                })
-                .map(|(id, _)| (at.line, (*id).to_owned()))
-        };
+        let mut registrations: Vec<_> = registrations.into_iter().collect();
+        registrations.sort_unstable_by_key(|(_, entry)| entry.header.line);
+        let mut layouts = Vec::with_capacity(registrations.len());
         let mut selected = Self::default();
         for (id, mut entry) in registrations {
             if entry.selection.builtin.is_none() && entry.selection.file.is_none() {
@@ -182,6 +198,25 @@ impl Selection {
                     entry.header.line, entry.header.column
                 ));
             }
+            let label = entry
+                .display_name
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| {
+                    if let Some(file) = &entry.selection.file {
+                        file.to_str()
+                            .unwrap_or(id)
+                            .rsplit(['/', '\\'])
+                            .next()
+                            .unwrap_or(id)
+                    } else {
+                        entry.selection.builtin.unwrap().display_name()
+                    }
+                });
+            layouts.push(RegisteredLayout {
+                id: id.to_owned(),
+                label: label.to_owned(),
+                active: id == active_id,
+            });
             let overrides =
                 ProfileOptions::from_entries(entry.overrides).map_err(|error| error.to_string())?;
             if id == active_id {
@@ -192,10 +227,30 @@ impl Selection {
         selected.legacy_defaults = direct.legacy_defaults;
         selected.keymap = selected.keymap.or(direct.keymap);
 
-        {
-            selected.next_registration = next_registration;
+        let mut counts = BTreeMap::new();
+        for layout in &layouts {
+            *counts.entry(layout.label.clone()).or_insert(0) += 1;
         }
+        for layout in &mut layouts {
+            if counts[&layout.label] > 1 {
+                layout.label = format!("{}（{}）", layout.label, layout.id);
+            }
+        }
+        selected.active_line = at.line;
+        selected.layouts = layouts;
         Ok((selected, platform))
+    }
+
+    fn display_name(&self) -> &str {
+        if let Some(layout) = self.layouts.iter().find(|layout| layout.active) {
+            &layout.label
+        } else if let Some(file) = &self.file {
+            file.to_str()
+                .and_then(|path| path.rsplit(['/', '\\']).next())
+                .unwrap_or("配列未登録")
+        } else {
+            self.builtin.map_or("配列未登録", Profile::display_name)
+        }
     }
 
     pub(crate) fn parse(&mut self, key: &str, value: &str) -> Result<bool, &'static str> {
@@ -715,6 +770,15 @@ impl Profile {
         }
     }
 
+    fn display_name(self) -> &'static str {
+        match self {
+            Self::Shingeta => "新下駄配列",
+            Self::ShingetaKana => "新下駄配列（かな）",
+            Self::NaginataHorizontal => "薙刀式 v17 横書き",
+            Self::NaginataVertical => "薙刀式 v17 縦書き",
+        }
+    }
+
     pub(crate) fn filename(self) -> &'static str {
         match self {
             Self::Shingeta => "新下駄配列.kky",
@@ -725,10 +789,9 @@ impl Profile {
     }
 }
 
-#[derive(Clone, Copy)]
-enum UpdateRequest {
+pub(crate) enum UpdateRequest {
     Reload,
-
+    Select(String),
     Next,
     Poll,
 }
@@ -749,6 +812,7 @@ type LiveSelector = fn(&str) -> Result<(Selection, LiveIme), Box<dyn std::error:
 #[derive(PartialEq)]
 pub(crate) struct LiveSnapshot {
     layout: Option<Snapshot>,
+    pub layout_label: Arc<str>,
     ime: LiveIme,
 }
 impl LiveSnapshot {
@@ -765,7 +829,14 @@ impl LiveSnapshot {
             Ok(initial) => initial,
             Err(error) => {
                 eprintln!("Kikyo2: {error}");
-                (Self { layout: None, ime }, Planes::inactive())
+                (
+                    Self {
+                        layout: None,
+                        layout_label: "配列未登録".into(),
+                        ime,
+                    },
+                    Planes::inactive(),
+                )
             }
         };
         let needs_settings = !planes.active;
@@ -778,6 +849,7 @@ impl LiveSnapshot {
                 .has_layout()
                 .then(|| selection.read(config))
                 .transpose()?,
+            layout_label: selection.display_name().into(),
             ime,
         })
     }
@@ -795,6 +867,7 @@ impl LiveSnapshot {
                 .map(Snapshot::compile)
                 .transpose()?
                 .unwrap_or_else(Planes::inactive),
+            layout_label: self.layout_label.clone(),
             ime: self.ime,
         })
     }
@@ -818,12 +891,13 @@ impl Planes {
 }
 pub(crate) struct LiveUpdate {
     pub planes: Planes,
+    pub layout_label: Arc<str>,
     pub ime: LiveIme,
 }
 
 pub(crate) struct Updates {
     // Dropping the sender stops the watcher without blocking the input loop.
-    _requests: mpsc::Sender<UpdateRequest>,
+    requests: mpsc::Sender<UpdateRequest>,
     ready: Receiver<Result<LiveUpdate, String>>,
 }
 
@@ -853,16 +927,15 @@ impl Updates {
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 };
 
-                if matches!(request, UpdateRequest::Next) {
+                if matches!(request, UpdateRequest::Next | UpdateRequest::Select(_)) {
                     let update = match read_settings()
-                        .and_then(|text| switch_to_next(&config, &text, select))
+                        .and_then(|text| switch_registration(&config, &text, select, request))
                     {
                         Ok(Some((snapshot, planes))) => {
                             last = Ok(snapshot);
                             Ok(planes)
                         }
                         Ok(None) => {
-                            eprintln!("Kikyo2: no next registered layout");
                             continue;
                         }
                         Err(error) => {
@@ -898,17 +971,28 @@ impl Updates {
             }
         });
         Self {
-            _requests: send_request,
+            requests: send_request,
             ready,
         }
     }
 
+    #[cfg(windows)]
+    pub(crate) fn tray_sender(&self) -> mpsc::Sender<UpdateRequest> {
+        self.requests.clone()
+    }
+
+    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn request_reload(&self) {
-        let _ = self._requests.send(UpdateRequest::Reload);
+        let _ = self.requests.send(UpdateRequest::Reload);
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn request_select(&self, id: String) {
+        let _ = self.requests.send(UpdateRequest::Select(id));
     }
 
     pub(crate) fn request_next(&self) {
-        let _ = self._requests.send(UpdateRequest::Next);
+        let _ = self.requests.send(UpdateRequest::Next);
     }
 
     pub(crate) fn latest(&self) -> Option<Result<LiveUpdate, String>> {
@@ -923,26 +1007,42 @@ impl Updates {
     }
 }
 
-fn switch_to_next(
+fn switch_registration(
     config: &Path,
     original: &str,
     select: LiveSelector,
+    request: UpdateRequest,
 ) -> Result<Option<(LiveSnapshot, LiveUpdate)>, String> {
     let (selection, _) =
         select(original).map_err(|error| format!("{}: {error}", config.display()))?;
-    let Some((line, next_id)) = selection.next_registration else {
+    let target = match request {
+        UpdateRequest::Next if selection.layouts.len() > 1 => {
+            let active = selection
+                .layouts
+                .iter()
+                .position(|layout| layout.active)
+                .unwrap();
+            selection
+                .layouts
+                .get((active + 1) % selection.layouts.len())
+        }
+        UpdateRequest::Select(id) => selection.layouts.iter().find(|layout| layout.id == id),
+        _ => None,
+    };
+    let Some(target) = target.filter(|layout| !layout.active) else {
         return Ok(None);
     };
+    let next_id = &target.id;
     let start = original
         .split_inclusive('\n')
-        .take(line - 1)
+        .take(selection.active_line - 1)
         .map(str::len)
         .sum();
     let line = original[start..].lines().next().unwrap();
     let (_, value) = line.split_once('=').unwrap();
     let value_start = start + line.len() - value.trim_start().len();
     let mut updated = original.to_owned();
-    updated.replace_range(value_start..value_start + value.trim().len(), &next_id);
+    updated.replace_range(value_start..value_start + value.trim().len(), next_id);
 
     let snapshot = LiveSnapshot::read(config, &updated, select)?;
     let planes = snapshot.compile()?;
@@ -1179,6 +1279,7 @@ mod tests {
             config.clone(),
             LiveSnapshot {
                 layout: Some(initial),
+                layout_label: "first.kky".into(),
                 ime: LiveIme::Auto,
             },
             |text| Ok((select(text)?, LiveIme::Auto)),
@@ -1248,7 +1349,7 @@ mod tests {
 
         let ordered = concat!(
             "\u{feff}# keep comment\r\n  active-layout = z-first  \r\n",
-            "[layout.z-first]\r\nprofile=shingeta\r\n",
+            "[layout.z-first]\r\nprofile=shingeta\r\ndisplay-name=普段用 = 新下駄\r\n",
             "[layout.a-second]\r\nlayout=second.kky\r\n",
             "override.timing.mode=lead\r\noverride.timing.lead_max_percent=70\r\n",
             "[layout.m-last]\r\nlayout=first.kky",
@@ -1266,12 +1367,29 @@ mod tests {
         );
         let second_active = ordered.replacen("= z-first", "= a-second", 1);
         assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
+        assert_eq!(
+            tray_layouts(&config)
+                .into_iter()
+                .map(|layout| (layout.id, layout.label, layout.active))
+                .collect::<Vec<_>>(),
+            [
+                ("z-first".into(), "普段用 = 新下駄".into(), false),
+                ("a-second".into(), "second.kky".into(), true),
+                ("m-last".into(), "first.kky".into(), false),
+            ]
+        );
+        updates.request_select("m-last".into());
+        assert!(matches!(next(), Err(error) if error.contains("first.kky")));
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
+
         updates.request_next();
         assert!(matches!(next(), Err(error) if error.contains("first.kky")));
         assert_eq!(std::fs::read_to_string(&config).unwrap(), second_active);
 
         std::fs::write(&first, format!("{CELLS}{B}")).unwrap();
-        updates.request_next();
+        updates.request_select("z-first".into());
+        assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
+        updates.request_select("m-last".into());
         assert_eq!(
             next().unwrap().timing,
             Timing::Overlap {

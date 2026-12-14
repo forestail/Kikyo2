@@ -1,8 +1,9 @@
 use std::cell::Cell;
 use std::io;
 use std::mem::{size_of, zeroed};
+use std::path::PathBuf;
 use std::ptr::null_mut;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
@@ -10,8 +11,11 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::{Shell::*, WindowsAndMessaging::*};
 use windows_sys::w;
 
+use crate::profile::{RegisteredLayout, UpdateRequest, tray_layouts};
+
 const CLASS: *const u16 = w!("Kikyo2.Tray");
 const CALLBACK: u32 = WM_APP + 1;
+const LAYOUT_CHANGED: u32 = WM_APP + 2;
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 const TOGGLE: usize = 1;
 const SETTINGS: usize = 5;
@@ -22,8 +26,8 @@ pub fn activate() -> bool {
     }
 }
 const EXIT: usize = 2;
-pub(crate) const RELOAD_LAYOUT: usize = 3;
-pub(crate) const NEXT_LAYOUT: usize = 4;
+const RELOAD_LAYOUT: usize = 3;
+const FIRST_LAYOUT: usize = 6;
 
 #[derive(Clone, Copy)]
 struct State {
@@ -32,17 +36,19 @@ struct State {
     stop: u32,
     taskbar_created: u32,
     enabled: bool,
-    layout_command: Option<u32>,
 }
 
 thread_local! {
     static PANEL:std::cell::RefCell<Option<crate::settings::Panel>>=const{std::cell::RefCell::new(None)};
+    static LAYOUT_MENU: std::cell::RefCell<Option<(PathBuf, mpsc::Sender<UpdateRequest>)>> = const { std::cell::RefCell::new(None) };
+    static LAYOUT_LABELS: std::cell::RefCell<Option<mpsc::Receiver<Arc<str>>>> = const { std::cell::RefCell::new(None) };
     static STATE: Cell<Option<State>> = const { Cell::new(None) };
 }
 
 pub(crate) struct Tray {
     window: isize,
     worker: Option<JoinHandle<()>>,
+    layout_labels: mpsc::Sender<Arc<str>>,
 }
 
 impl Tray {
@@ -50,15 +56,22 @@ impl Tray {
         unsafe { PostMessageW(self.window as HWND, WM_COMMAND, TOGGLE, 0) != 0 }
     }
 
+    pub(crate) fn set_layout_label(&self, label: Arc<str>) {
+        if self.layout_labels.send(label).is_ok() {
+            unsafe { PostMessageW(self.window as HWND, LAYOUT_CHANGED, 0, 0) };
+        }
+    }
+
     pub(crate) fn start(
         input_thread: u32,
         set_enabled: u32,
         stop: u32,
         enabled: bool,
-        layout_command: Option<u32>,
-        path: Option<std::path::PathBuf>,
+        requests: Option<mpsc::Sender<UpdateRequest>>,
+        path: Option<PathBuf>,
     ) -> io::Result<Self> {
         let (ready, window) = mpsc::sync_channel(1);
+        let (layout_labels, labels) = mpsc::channel();
         let worker = thread::Builder::new()
             .name("kikyo-tray".into())
             .spawn(move || {
@@ -68,9 +81,10 @@ impl Tray {
                     stop,
                     taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
                     enabled,
-                    layout_command,
                 };
                 STATE.set(Some(state));
+                LAYOUT_LABELS.with(|slot| slot.replace(Some(labels)));
+                LAYOUT_MENU.with(|slot| slot.replace(path.clone().zip(requests)));
                 PANEL.with(|p| p.replace(path.map(crate::settings::Panel::new)));
                 let hwnd = match create_window() {
                     Ok(hwnd) => hwnd,
@@ -100,6 +114,7 @@ impl Tray {
             Ok(Ok(window)) => Ok(Self {
                 window,
                 worker: Some(worker),
+                layout_labels,
             }),
             result => {
                 let _ = worker.join();
@@ -186,13 +201,19 @@ unsafe fn add_icon(hwnd: HWND, enabled: bool) {
     }
 }
 
-unsafe fn show_menu(hwnd: HWND, point: POINT, state: State) -> usize {
+unsafe fn show_menu(
+    hwnd: HWND,
+    point: POINT,
+    enabled: bool,
+    can_reload: bool,
+    layouts: &[RegisteredLayout],
+) -> usize {
     unsafe {
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return 0;
         }
-        let toggle = if state.enabled {
+        let toggle = if enabled {
             w!("変換を一時停止")
         } else {
             w!("変換を再開")
@@ -200,9 +221,29 @@ unsafe fn show_menu(hwnd: HWND, point: POINT, state: State) -> usize {
         let command = if AppendMenuW(menu, MF_STRING, SETTINGS, w!("設定を開く…")) != 0
             && AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()) != 0
             && AppendMenuW(menu, MF_STRING, TOGGLE, toggle) != 0
-            && (state.layout_command.is_none()
-                || (AppendMenuW(menu, MF_STRING, NEXT_LAYOUT, w!("次の配列へ")) != 0
-                    && AppendMenuW(menu, MF_STRING, RELOAD_LAYOUT, w!("配列を再読み込み")) != 0))
+            && (layouts.is_empty() || AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()) != 0)
+            && layouts.iter().enumerate().all(|(index, layout)| {
+                let label: Vec<_> = layout
+                    .label
+                    .replace('&', "&&")
+                    .encode_utf16()
+                    .chain([0])
+                    .collect();
+                let flags = if layout.active {
+                    MF_CHECKED
+                } else {
+                    MF_UNCHECKED
+                };
+                AppendMenuW(
+                    menu,
+                    MF_STRING | flags,
+                    FIRST_LAYOUT + index,
+                    label.as_ptr(),
+                ) != 0
+            })
+            && (layouts.is_empty() || AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()) != 0)
+            && (!can_reload
+                || AppendMenuW(menu, MF_STRING, RELOAD_LAYOUT, w!("配列を再読み込み")) != 0)
             && AppendMenuW(menu, MF_SEPARATOR, 0, null_mut()) != 0
             && AppendMenuW(menu, MF_STRING, EXIT, w!("Kikyo2 を終了")) != 0
         {
@@ -253,12 +294,36 @@ unsafe extern "system" fn window_proc(
                 y: i32::from((wparam >> 16) as i16),
             };
             let command = if lparam as u16 as u32 == WM_CONTEXTMENU {
-                unsafe { show_menu(hwnd, point, state) }
+                let source = LAYOUT_MENU.with(|slot| slot.borrow().clone());
+                let layouts = source
+                    .as_ref()
+                    .map_or_else(Vec::new, |(path, _)| tray_layouts(path));
+                let command =
+                    unsafe { show_menu(hwnd, point, state.enabled, source.is_some(), &layouts) };
+                if let Some((_, sender)) = source
+                    && let Some(layout) = command
+                        .checked_sub(FIRST_LAYOUT)
+                        .and_then(|i| layouts.get(i))
+                {
+                    let _ = sender.send(UpdateRequest::Select(layout.id.clone()));
+                    return 0;
+                }
+                command
             } else {
                 SETTINGS
             };
             // The menu runs a nested loop, so queue its command after it closes.
             unsafe { PostMessageW(hwnd, WM_COMMAND, command, 0) };
+        }
+        LAYOUT_CHANGED => {
+            let label = LAYOUT_LABELS.with(|slot| slot.borrow().as_ref()?.try_iter().last());
+            if let Some(label) = label {
+                PANEL.with(|slot| {
+                    if let Some(panel) = slot.borrow_mut().as_mut() {
+                        panel.set_layout_label(label);
+                    }
+                });
+            }
         }
         WM_COMMAND if wparam == SETTINGS => PANEL.with(|p| {
             let tray_window = hwnd as isize;
@@ -291,11 +356,11 @@ unsafe extern "system" fn window_proc(
                 });
             }
         },
-        WM_COMMAND if matches!(wparam, RELOAD_LAYOUT | NEXT_LAYOUT) => {
-            if let Some(message) = state.layout_command {
-                unsafe { PostThreadMessageW(state.input_thread, message, wparam, 0) };
+        WM_COMMAND if wparam == RELOAD_LAYOUT => LAYOUT_MENU.with(|slot| {
+            if let Some((_, sender)) = slot.borrow().as_ref() {
+                let _ = sender.send(UpdateRequest::Reload);
             }
-        }
+        }),
         WM_COMMAND if wparam == EXIT => unsafe {
             PostThreadMessageW(state.input_thread, state.stop, 0, 0);
         },
@@ -316,17 +381,17 @@ mod tests {
     fn native_tray_registers_and_posts_resident_commands() {
         const ENABLED: u32 = WM_APP + 10;
         const STOP: u32 = WM_APP + 11;
-        const LAYOUT_COMMAND: u32 = WM_APP + 12;
         unsafe {
             let mut message: MSG = zeroed();
             PeekMessageW(&mut message, null_mut(), 0, 0, PM_NOREMOVE);
+            let (requests, commands) = mpsc::channel();
             let tray = Tray::start(
                 GetCurrentThreadId(),
                 ENABLED,
                 STOP,
                 true,
-                Some(LAYOUT_COMMAND),
-                None,
+                Some(requests),
+                Some(PathBuf::from("settings.ini")),
             )
             .unwrap();
             let hwnd = tray.window as HWND;
@@ -339,19 +404,20 @@ mod tests {
             let mut rect: RECT = zeroed();
             wait_for(|| Shell_NotifyIconGetRect(&identifier, &mut rect) >= 0);
 
-            for (command, expected, value) in [
-                (TOGGLE, ENABLED, 0),
-                (TOGGLE, ENABLED, 1),
-                (RELOAD_LAYOUT, LAYOUT_COMMAND, RELOAD_LAYOUT),
-                (NEXT_LAYOUT, LAYOUT_COMMAND, NEXT_LAYOUT),
-                (EXIT, STOP, 0),
-            ] {
+            for (command, expected, value) in
+                [(TOGGLE, ENABLED, 0), (TOGGLE, ENABLED, 1), (EXIT, STOP, 0)]
+            {
                 assert_ne!(PostMessageW(hwnd, WM_COMMAND, command, 0), 0);
                 wait_for(|| {
                     PeekMessageW(&mut message, null_mut(), expected, expected, PM_REMOVE) != 0
                 });
                 assert_eq!(message.wParam, value);
             }
+            assert_ne!(PostMessageW(hwnd, WM_COMMAND, RELOAD_LAYOUT, 0), 0);
+            assert!(matches!(
+                commands.recv_timeout(Duration::from_secs(3)),
+                Ok(UpdateRequest::Reload)
+            ));
             drop(tray);
             assert_eq!(IsWindow(hwnd), 0);
             assert!(Shell_NotifyIconGetRect(&identifier, &mut rect) < 0);

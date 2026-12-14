@@ -13,19 +13,21 @@ use tao::{
 };
 use tray_icon::{
     Icon, TrayIconBuilder,
-    menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem},
 };
+
+use crate::profile::{RegisteredLayout, tray_layouts, valid_id};
 
 pub enum Action {
     Toggle,
-    Next,
+    Select(String),
     Reload,
     Exit,
 }
 pub struct Tray {
     pub commands: mpsc::Receiver<Action>,
     child: std::process::Child,
-    requests: Option<mpsc::Sender<&'static str>>,
+    requests: Option<mpsc::Sender<String>>,
 }
 impl Tray {
     pub fn start(path: &std::path::Path, enabled: bool) -> std::io::Result<Self> {
@@ -37,7 +39,7 @@ impl Tray {
             .stdout(Stdio::piped())
             .spawn()?;
         let mut input = child.stdin.take().unwrap();
-        let (send, requests) = mpsc::channel::<&'static str>();
+        let (send, requests) = mpsc::channel::<String>();
         std::thread::spawn(move || {
             for request in requests {
                 if writeln!(input, "{request}").is_err() {
@@ -54,7 +56,9 @@ impl Tray {
             {
                 let action = match line.as_str() {
                     "toggle" => Action::Toggle,
-                    "next" => Action::Next,
+                    _ if line.strip_prefix("select ").is_some_and(valid_id) => {
+                        Action::Select(line["select ".len()..].to_owned())
+                    }
                     "reload" => Action::Reload,
                     "exit" => break,
                     _ => continue,
@@ -75,13 +79,19 @@ impl Tray {
 impl Tray {
     pub fn set_enabled(&self, enabled: bool) {
         if let Some(requests) = &self.requests {
-            let _ = requests.send(if enabled { "enabled" } else { "paused" });
+            let _ = requests.send(if enabled { "enabled" } else { "paused" }.into());
+        }
+    }
+
+    pub fn set_layout_label(&self, label: &str) {
+        if let Some(requests) = &self.requests {
+            let _ = requests.send(format!("layout {}", serde_json::json!(label)));
         }
     }
 
     pub fn open_settings(&self) {
         if let Some(requests) = &self.requests {
-            let _ = requests.send("settings");
+            let _ = requests.send("settings".into());
         }
     }
 }
@@ -95,6 +105,7 @@ impl Drop for Tray {
 enum EventCommand {
     Menu(MenuEvent),
     Enabled(bool),
+    Layout(String),
     Settings,
     Exit,
 }
@@ -109,6 +120,12 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                 "enabled" => EventCommand::Enabled(true),
                 "paused" => EventCommand::Enabled(false),
                 "settings" => EventCommand::Settings,
+                _ if line.starts_with("layout ") => {
+                    let Ok(label) = serde_json::from_str(&line["layout ".len()..]) else {
+                        continue;
+                    };
+                    EventCommand::Layout(label)
+                }
                 _ => continue,
             };
             if end.send_event(action).is_err() {
@@ -131,14 +148,12 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
     };
     let settings = item("設定を開く…");
     let toggle = item(label(enabled));
-    let next = item("次の配列へ");
     let reload = item("配列を再読み込み");
     let exit = item("Kikyo2 を終了");
     let menu = Menu::with_items(&[
         &settings,
         &PredefinedMenuItem::separator(),
         &toggle,
-        &next,
         &reload,
         &PredefinedMenuItem::separator(),
         &exit,
@@ -146,18 +161,60 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
     let img = image::imageops::thumbnail(&crate::settings::icon()?, 18, 18);
     let (w, h) = img.dimensions();
     let tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .with_icon(Icon::from_rgba(img.into_raw(), w, h)?)
         .build()?;
-    let mut panel = Some(crate::settings::Panel::new(path));
+    let mut panel = Some(crate::settings::Panel::new(path.clone()));
     let mut current_enabled = enabled;
     let request = crate::resident_instance::ResidentInstance::focus_request_path()?;
     let mut check = Instant::now();
+    let before_layouts = PredefinedMenuItem::separator();
+    let after_layouts = PredefinedMenuItem::separator();
+    let mut layouts = Vec::<(RegisteredLayout, CheckMenuItem)>::new();
     events.run(move |event, _, flow| {
         let _keep = &tray;
         let now = Instant::now();
         if now >= check {
             check = now + Duration::from_millis(250);
+            let registered = tray_layouts(&path);
+            if !layouts.iter().map(|(layout, _)| layout).eq(&registered) {
+                if !layouts.is_empty() {
+                    for separator in [&before_layouts, &after_layouts] {
+                        if let Err(error) = menu.remove(separator) {
+                            eprintln!("Kikyo2 layout menu: {error}");
+                        }
+                    }
+                }
+                for (_, entry) in layouts.drain(..) {
+                    if let Err(error) = menu.remove(&entry) {
+                        eprintln!("Kikyo2 layout menu: {error}");
+                    }
+                }
+                for (index, layout) in registered.into_iter().enumerate() {
+                    let entry = CheckMenuItem::new(
+                        layout.label.replace('&', "&&"),
+                        true,
+                        layout.active,
+                        None,
+                    );
+                    match menu.insert(&entry, 3 + index) {
+                        Ok(()) => layouts.push((layout, entry)),
+                        Err(error) => {
+                            eprintln!("Kikyo2 layout menu: {error}");
+                            break;
+                        }
+                    }
+                }
+                if !layouts.is_empty() {
+                    for (separator, index) in
+                        [(&after_layouts, 3 + layouts.len()), (&before_layouts, 3)]
+                    {
+                        if let Err(error) = menu.insert(separator, index) {
+                            eprintln!("Kikyo2 layout menu: {error}");
+                        }
+                    }
+                }
+            }
             if std::fs::remove_file(&request).is_ok()
                 && let Some(panel) = &mut panel
                 && let Err(error) = panel.open(current_enabled, || println!("toggle"))
@@ -182,6 +239,11 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                         eprintln!("{err}")
                     }
                 }
+                EventCommand::Layout(label) => {
+                    if let Some(panel) = &mut panel {
+                        panel.set_layout_label(label.into());
+                    }
+                }
                 EventCommand::Enabled(next) => {
                     current_enabled = next;
                     toggle.set_text(label(next));
@@ -190,9 +252,16 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                     }
                 }
                 EventCommand::Menu(e) if e.id == *toggle.id() => println!("toggle"),
-                EventCommand::Menu(e) if e.id == *next.id() => println!("next"),
                 EventCommand::Menu(e) if e.id == *reload.id() => println!("reload"),
-                _ => {
+                EventCommand::Menu(e) if e.id != *exit.id() => {
+                    if let Some((layout, entry)) =
+                        layouts.iter().find(|(_, entry)| e.id == *entry.id())
+                    {
+                        entry.set_checked(layout.active);
+                        println!("select {}", layout.id);
+                    }
+                }
+                EventCommand::Menu(_) | EventCommand::Exit => {
                     drop(panel.take());
                     *flow = ControlFlow::Exit
                 }

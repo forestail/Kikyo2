@@ -627,6 +627,68 @@ mod tests {
     const FIXED: &str = ";@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n";
 
     #[test]
+    fn bundled_thumb_layouts_accept_both_press_orders() {
+        let letter = physical_key(0x1e, false);
+        for (name, bytes) in [
+            (
+                "NICOLA配列.kky",
+                include_bytes!("../../../layout/NICOLA配列.kky").as_slice(),
+            ),
+            (
+                "飛鳥かな配列.kky",
+                include_bytes!("../../../layout/飛鳥かな配列.kky").as_slice(),
+            ),
+        ] {
+            let compile = || {
+                Snapshot::File {
+                    path: name.into(),
+                    bytes: bytes.to_vec(),
+                }
+                .compile()
+                .unwrap()
+            };
+            let replay = |keys: &[(Time, Input)]| {
+                let mut typing = Typing::new(compile(), ACTIVE);
+                keys.iter()
+                    .flat_map(|&(at, input)| {
+                        let (captured, output) = send(&mut typing, ACTIVE, at, input);
+                        assert!(captured, "{name}: {input:?}");
+                        output
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let unshifted = replay(&[(0, Input::Down(letter)), (30_000, Input::Up(letter))]);
+            for thumb in [physical_key(0x7b, false), CONVERT] {
+                let ordered = replay(&[
+                    (0, Input::Down(thumb)),
+                    (8_000, Input::Down(letter)),
+                    (30_000, Input::Up(letter)),
+                    (35_000, Input::Up(thumb)),
+                ]);
+                let reversed = replay(&[
+                    (0, Input::Down(letter)),
+                    (8_000, Input::Down(thumb)),
+                    (30_000, Input::Up(letter)),
+                    (35_000, Input::Up(thumb)),
+                ]);
+                assert!(!ordered.is_empty(), "{name}: {thumb:?}");
+                assert_ne!(ordered, unshifted, "{name}: {thumb:?}");
+                assert_eq!(ordered, reversed, "{name}: {thumb:?}");
+
+                let separate = replay(&[
+                    (0, Input::Down(letter)),
+                    (30_000, Input::Up(letter)),
+                    (38_000, Input::Down(thumb)),
+                    (65_000, Input::Up(thumb)),
+                ]);
+                let mut expected = unshifted.clone();
+                expected.push(KeySpec::Scancode(thumb.0, false));
+                assert_eq!(separate, expected, "{name}: {thumb:?}");
+            }
+        }
+    }
+
+    #[test]
     fn timed_thumb_uses_the_common_inclusive_window_and_is_consumed_once() {
         let mut typing = Typing::new(compile(&format!("{CHORD}{FIXED}")).unwrap(), ACTIVE);
         for (time, input, expected) in [

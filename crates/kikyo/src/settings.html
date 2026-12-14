@@ -721,8 +721,11 @@
     }
 
     .textarea-table {
-      height: 320px;
-      min-height: 180px;
+      height: 420px;
+      min-height: 220px;
+      white-space: pre;
+      overflow-x: auto;
+      tab-size: 4;
     }
 
     .textarea-ini {
@@ -1515,6 +1518,807 @@
       line-height: 1.5;
     }
 
+    /* ==================== VISUAL LAYOUT EDITOR ==================== */
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg-canvas);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 2px;
+      user-select: none;
+    }
+
+    .segmented-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 130ms ease, color 130ms ease, box-shadow 130ms ease, border-color 130ms ease;
+    }
+
+    .segmented-btn:hover:not(.active) {
+      color: var(--text-primary);
+      background: rgba(255, 255, 255, 0.55);
+    }
+
+    .segmented-btn.active {
+      background: var(--bg-surface);
+      color: var(--accent-text);
+      border-color: var(--border);
+      box-shadow: 0 1px 2px rgba(24, 28, 50, 0.08);
+    }
+
+    .segmented-btn:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .segmented-btn svg {
+      width: 14px;
+      height: 14px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: 0 0 14px;
+    }
+
+    .table-toolbar {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px 18px;
+      background: var(--bg-subtle);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .table-toolbar-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .table-toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .table-toolbar-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+
+    .table-toolbar .select {
+      min-width: 168px;
+      max-width: 260px;
+      padding: 5px 10px;
+      font-size: 12.5px;
+    }
+
+    .section-pills {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .section-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+    }
+
+    .section-pill:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .section-pill:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .section-pill-count {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bg-canvas);
+      color: var(--text-muted);
+    }
+
+    .section-pill:hover .section-pill-count {
+      background: rgba(79, 70, 229, 0.14);
+      color: var(--accent-text);
+    }
+
+    /* Selected key edit bar */
+    .kedit-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 14px;
+      flex-wrap: wrap;
+      padding: 10px 18px;
+      background: #f5f7ff;
+      border-bottom: 1px solid var(--accent-border);
+      min-height: 52px;
+    }
+
+    .kedit-bar.is-idle {
+      background: var(--bg-surface);
+      border-bottom-color: var(--border-subtle);
+    }
+
+    .kedit-bar-idle {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .kedit-bar-meta {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 0 1 auto;
+      min-width: 0;
+      height: 32px;
+    }
+
+    .kedit-key-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 30px;
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      flex: 0 0 auto;
+    }
+
+    .kedit-ctx-text {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .kedit-bar-controls {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 1 1 360px;
+      min-width: 0;
+      flex-wrap: nowrap;
+    }
+
+    .kedit-input {
+      flex: 1 1 120px;
+      min-width: 96px;
+      height: 32px;
+      padding: 0 10px;
+      font-family: var(--font-mono);
+      font-size: 13.5px;
+      font-weight: 600;
+      background: var(--bg-surface);
+    }
+
+    .kedit-btn-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .kedit-btn-group .btn {
+      height: 32px;
+      padding-top: 0;
+      padding-bottom: 0;
+    }
+
+    .kedit-input.is-invalid {
+      border-color: var(--danger);
+      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14);
+    }
+
+    .kedit-error {
+      width: 100%;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--danger);
+      margin-top: 2px;
+    }
+
+    /* Special & modifier key palette */
+    .kedit-special-panel {
+      padding: 10px 18px 12px;
+      background: #f8faff;
+      border-bottom: 1px solid var(--accent-border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .kspec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .kspec-example {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+
+    .kspec-group {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .kspec-group-label {
+      flex: 0 0 92px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      padding-top: 4px;
+      white-space: nowrap;
+    }
+
+    .kspec-btns {
+      flex: 1 1 300px;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .kspec-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      cursor: pointer;
+      line-height: 1.25;
+      transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+    }
+
+    .kspec-btn:hover {
+      background: var(--accent-soft);
+      border-color: var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .kspec-btn:active {
+      transform: translateY(0.5px);
+    }
+
+    .kspec-btn:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+    }
+
+    .kspec-btn.is-mod {
+      background: #f5f3ff;
+      border-color: #c4b5fd;
+    }
+
+    .kspec-btn.is-mod:hover {
+      background: #ede9fe;
+      border-color: #8b5cf6;
+    }
+
+    .kspec-tok {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-text);
+    }
+
+    .kspec-desc {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+
+    /* Scrollable visual canvas */
+    .table-visual-scroll {
+      max-height: 540px;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+      padding: 16px 18px 20px;
+      background: #f6f8fc;
+      display: block;
+    }
+
+    .table-visual-empty {
+      padding: 36px 20px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 13px;
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+    }
+
+    .ksec-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      box-shadow: 0 1px 3px rgba(24, 28, 50, 0.04);
+      overflow: hidden;
+      flex-shrink: 0;
+      scroll-margin-top: 12px;
+    }
+
+    .ksec-card + .ksec-card {
+      margin-top: 16px;
+    }
+
+    .ksec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: linear-gradient(180deg, #ffffff 0%, #f9faff 100%);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .ksec-head-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .ksec-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .ksec-head-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    /* Inline chord-plane adder */
+    .chord-adder {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--accent-soft);
+      border-bottom: 1px solid var(--accent-border);
+      font-size: 12.5px;
+    }
+
+    .chord-adder-tags {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+
+    .chord-adder-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: #ffffff;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .chord-adder-tag button {
+      border: none;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.85);
+      cursor: pointer;
+      padding: 0 2px;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .chord-adder-tag button:hover {
+      color: #ffffff;
+    }
+
+    .chord-adder .select {
+      min-width: 110px;
+      padding: 4px 8px;
+      font-size: 12.5px;
+    }
+
+    .ksec-body {
+      padding: 12px 14px 14px;
+      display: block;
+    }
+
+    .kplane {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: #fafbfe;
+      overflow: hidden;
+      flex-shrink: 0;
+      scroll-margin-top: 12px;
+      transform-origin: center top;
+    }
+
+    .kplane + .kplane {
+      margin-top: 14px;
+    }
+
+    .ksec-card.is-removing,
+    .kplane.is-removing {
+      transform-origin: center top;
+      will-change: height, opacity, transform, margin;
+      transition:
+        opacity 180ms ease-out,
+        transform 180ms ease-out,
+        background-color 140ms ease-out,
+        border-color 140ms ease-out,
+        height 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        margin-top 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        margin-bottom 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-top-width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+        border-bottom-width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .ksec-card.is-removing-fade,
+    .kplane.is-removing-fade {
+      opacity: 0;
+      transform: scale(0.985) translateY(-4px);
+      border-color: var(--danger);
+      background: var(--danger-soft);
+    }
+
+    .ksec-card.is-removing-collapse,
+    .kplane.is-removing-collapse {
+      height: 0 !important;
+      border-top-width: 0;
+      border-bottom-width: 0;
+      box-shadow: none;
+    }
+
+    .kplane-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 7px 11px;
+      background: #f1f4fb;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .kplane-head-left {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+    }
+
+    .kplane-tag {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 1px 8px;
+      border-radius: 6px;
+    }
+
+    .kplane-base-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-secondary);
+    }
+
+    .kplane-error {
+      padding: 9px 12px;
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-size: 12.5px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--danger-border);
+    }
+
+    .kgrid-scroll {
+      overflow-x: auto;
+      padding: 10px 8px 10px;
+    }
+
+    .kgrid {
+      min-width: 650px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .kgrid-row {
+      display: flex;
+      align-items: stretch;
+      width: 100%;
+    }
+
+    .kgrid-cell-wrap {
+      padding: 2px;
+      flex: 0 0 auto;
+      min-width: 0;
+    }
+
+    .kgrid-key {
+      width: 100%;
+      height: 48px;
+      border-radius: 7px;
+      border: 1px solid #d5dbe9;
+      border-bottom: 2.5px solid #bcc4d8;
+      background: #ffffff;
+      color: var(--text-primary);
+      padding: 3px 4px 4px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      cursor: pointer;
+      user-select: none;
+      overflow: hidden;
+      transition: border-color 100ms ease, background-color 100ms ease, box-shadow 100ms ease, transform 80ms ease;
+    }
+
+    .kgrid-key:hover {
+      border-color: var(--accent);
+      background: #f8f9ff;
+      transform: translateY(-1px);
+      z-index: 2;
+    }
+
+    .kgrid-key:focus-visible {
+      outline: none;
+      box-shadow: var(--shadow-focus);
+      z-index: 3;
+    }
+
+    .kgrid-key.is-empty {
+      background: #f2f4f9;
+      border-color: #e2e6f0;
+      border-bottom-color: #d3d8e6;
+      color: var(--text-muted);
+    }
+
+    .kgrid-key.is-empty:hover {
+      background: #eef1fa;
+      border-color: var(--accent-border);
+    }
+
+    .kgrid-key.is-suppress {
+      background: #fff8eb;
+      border-style: dashed;
+      border-color: #eab308;
+      border-bottom-style: solid;
+      border-bottom-color: #d97706;
+      color: var(--warning);
+    }
+
+    .kgrid-key.is-chord-mod {
+      background: linear-gradient(180deg, #eef2ff 0%, #e0e7ff 100%);
+      border-color: #818cf8;
+      border-bottom-color: #4f46e5;
+      color: var(--accent-text);
+    }
+
+    .kgrid-key.is-unmapped {
+      border-style: dashed;
+      border-color: #cbd5e1;
+      background: #f8fafc;
+    }
+
+    .kgrid-key.is-selected {
+      border-color: var(--accent);
+      border-bottom-color: var(--accent-hover);
+      background: #eef2ff;
+      box-shadow: 0 0 0 2.5px rgba(79, 70, 229, 0.28);
+      z-index: 4;
+    }
+
+    .kgrid-key.is-homing::after {
+      content: "";
+      position: absolute;
+      bottom: 2px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 11px;
+      height: 2px;
+      border-radius: 2px;
+      background: #9aa3bc;
+      opacity: 0.7;
+    }
+
+    .kgrid-phys {
+      position: absolute;
+      top: 2px;
+      left: 4px;
+      font-family: var(--font-mono);
+      font-size: 9.5px;
+      font-weight: 700;
+      line-height: 1;
+      color: #8690ab;
+      pointer-events: none;
+    }
+
+    .kgrid-key.is-chord-mod .kgrid-phys {
+      color: var(--accent-text);
+    }
+
+    .kgrid-key.is-selected .kgrid-phys {
+      color: var(--accent);
+    }
+
+    .kgrid-mod-pill {
+      position: absolute;
+      top: 2px;
+      right: 3px;
+      font-size: 8.5px;
+      font-weight: 700;
+      line-height: 1.1;
+      padding: 1px 3px;
+      border-radius: 3px;
+      background: var(--accent);
+      color: #ffffff;
+      pointer-events: none;
+    }
+
+    .kgrid-val {
+      margin-top: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.15;
+      max-width: 100%;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+      padding: 0 1px;
+    }
+
+    .kgrid-val.is-len-md {
+      font-size: 11px;
+    }
+
+    .kgrid-val.is-len-lg {
+      font-size: 9.5px;
+      font-family: var(--font-mono);
+      font-weight: 600;
+    }
+
+    .kgrid-key.is-empty .kgrid-val {
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.52;
+    }
+
+    .kgrid-key.is-suppress .kgrid-val {
+      font-size: 10.5px;
+      font-weight: 700;
+    }
+
+    /* Function key table editor */
+    .fkey-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .fkey-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .fkey-row .input {
+      width: 180px;
+      padding: 5px 9px;
+      font-size: 13px;
+    }
+
+    .fkey-arrow {
+      color: var(--text-muted);
+      font-weight: 700;
+      font-size: 13px;
+    }
+
+    .fkey-empty {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      padding: 6px 2px;
+    }
+
+    .kmeta-textarea {
+      min-height: 84px;
+      height: 96px;
+      font-size: 12.5px;
+    }
+
+    @keyframes kjumpFlash {
+      0% {
+        box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.55);
+        border-color: var(--accent);
+      }
+      50% {
+        box-shadow: 0 0 0 5px rgba(79, 70, 229, 0.25);
+        border-color: var(--accent);
+      }
+      100% {
+        box-shadow: 0 1px 3px rgba(24, 28, 50, 0.04);
+      }
+    }
+
+    .is-jump-target {
+      animation: kjumpFlash 900ms ease-out;
+    }
+
     /* Responsive */
     @media (max-width: 860px) {
       .thumb-grid {
@@ -1686,6 +2490,11 @@
     let showTraceCandidates = false;
     let fillExclusion;
     let layoutManagementOpen = false;
+    let tableEditorMode = "visual";
+    let selectedCellKey = null;
+    let pendingJumpTarget = null;
+    let tableScrollTop = 0;
+    let specialKeysOpen = false;
 
     const send = (op) => window.ipc.postMessage(JSON.stringify({ op, text }));
     const profiles = {
@@ -1781,11 +2590,17 @@
 
     const currentIds = () => idsIn(text);
 
-    function updateSidebarMeta() {
+    let residentLayout;
+
+    function updateActiveLayoutLabel() {
       const runningId = getIn(original, "active-layout");
       const runningIds = idsIn(original);
       const el = $("#active-layout-label");
-      if (el) el.textContent = labelForIn(original, runningId, runningIds);
+      if (el) el.textContent = residentLayout ?? labelForIn(original, runningId, runningIds);
+    }
+
+    function updateSidebarMeta() {
+      updateActiveLayoutLabel();
       const card = $("#power-card");
       const statusEl = $("#power-status");
       if (!card || !statusEl) return;
@@ -1847,10 +2662,18 @@
       if (tableDirty() && !confirm("未保存の配列表の変更を破棄しますか？"))
         return false;
       tableBase = undefined;
+      selectedCellKey = null;
+      pendingJumpTarget = null;
+      tableScrollTop = 0;
       return true;
     }
 
     function receive(r) {
+      if ("residentLayout" in r) {
+        residentLayout = r.residentLayout;
+        updateActiveLayoutLabel();
+        if (!("text" in r)) return;
+      }
       if ("residentEnabled" in r) {
         residentEnabled =
           typeof r.residentEnabled === "boolean" ? r.residentEnabled : null;
@@ -1920,14 +2743,21 @@
       if (!current) {
         tableBase = undefined;
         tableDraft = "";
+        selectedCellKey = null;
       } else if (
         !tableBase ||
         tableBase.path !== report.layout.path ||
         r.definitionSaved ||
         !tableDirty()
       ) {
+        const pathChanged = !tableBase || tableBase.path !== report.layout.path;
         tableBase = { ...current, path: report.layout.path };
         tableDraft = current.table;
+        if (pathChanged) {
+          selectedCellKey = null;
+          pendingJumpTarget = null;
+          tableScrollTop = 0;
+        }
       }
       if (r.saved) original = pending;
       $("#save").disabled = original === text;
@@ -2166,11 +2996,532 @@
       );
     }
 
+    /* ==================== LAYOUT TABLE MODEL & HELPERS ==================== */
+    const LAYOUT_SECTION_GROUPS = [
+      {
+        label: "ローマ字配列（日本語・ローマ字入力）",
+        items: [
+          "ローマ字シフト無し",
+          "ローマ字左親指シフト",
+          "ローマ字右親指シフト",
+          "ローマ字小指シフト",
+          "ローマ字小指左親指シフト",
+          "ローマ字小指右親指シフト",
+        ],
+      },
+      {
+        label: "かな配列（日本語・かな入力）",
+        items: [
+          "かなシフト無し",
+          "かな左親指シフト",
+          "かな右親指シフト",
+          "かな小指シフト",
+          "かな小指左親指シフト",
+          "かな小指右親指シフト",
+        ],
+      },
+      {
+        label: "英数配列（IME オフ時）",
+        items: [
+          "英数シフト無し",
+          "英数左親指シフト",
+          "英数右親指シフト",
+          "英数小指シフト",
+          "英数小指左親指シフト",
+          "英数小指右親指シフト",
+        ],
+      },
+      {
+        label: "拡張親指シフト",
+        items: ["拡張親指シフト1", "拡張親指シフト2"],
+      },
+      {
+        label: "キー置換",
+        items: ["機能キー"],
+      },
+    ];
+
+    const FUNCTION_KEY_SOURCES = [
+      "Esc",
+      "Tab",
+      "無変換",
+      "Space",
+      "変換",
+      "Enter",
+      "BackSpace",
+      "Delete",
+      "Insert",
+      "左Shift",
+      "右Shift",
+      "左Ctrl",
+      "右Ctrl",
+      "左Alt",
+      "右Alt",
+      "CapsLock/英数",
+      "半角/全角",
+      "カタカナ/ひらがな",
+      "左Win",
+      "右Win",
+      "Applications",
+      "上",
+      "左",
+      "右",
+      "下",
+      "Home",
+      "End",
+      "PageUp",
+      "PageDown",
+      ...Array.from({ length: 24 }, (_, i) => "F" + (i + 1)),
+    ];
+
+    const FUNCTION_KEY_TARGETS = [
+      ...FUNCTION_KEY_SOURCES,
+      "拡張1",
+      "拡張2",
+      "拡張3",
+      "拡張4",
+      "Capsロック",
+      "かなロック",
+    ];
+
+    const DEFAULT_JIS_MATRIX = [
+      [
+        { col: 0, code: 0x02, name: "1" },
+        { col: 1, code: 0x03, name: "2" },
+        { col: 2, code: 0x04, name: "3" },
+        { col: 3, code: 0x05, name: "4" },
+        { col: 4, code: 0x06, name: "5" },
+        { col: 5, code: 0x07, name: "6" },
+        { col: 6, code: 0x08, name: "7" },
+        { col: 7, code: 0x09, name: "8" },
+        { col: 8, code: 0x0a, name: "9" },
+        { col: 9, code: 0x0b, name: "0" },
+        { col: 10, code: 0x0c, name: "-" },
+        { col: 11, code: 0x0d, name: "^" },
+        { col: 12, code: 0x7d, name: "\\" },
+      ],
+      [
+        { col: 0, code: 0x10, name: "q" },
+        { col: 1, code: 0x11, name: "w" },
+        { col: 2, code: 0x12, name: "e" },
+        { col: 3, code: 0x13, name: "r" },
+        { col: 4, code: 0x14, name: "t" },
+        { col: 5, code: 0x15, name: "y" },
+        { col: 6, code: 0x16, name: "u" },
+        { col: 7, code: 0x17, name: "i" },
+        { col: 8, code: 0x18, name: "o" },
+        { col: 9, code: 0x19, name: "p" },
+        { col: 10, code: 0x1a, name: "@" },
+        { col: 11, code: 0x1b, name: "[" },
+      ],
+      [
+        { col: 0, code: 0x1e, name: "a" },
+        { col: 1, code: 0x1f, name: "s" },
+        { col: 2, code: 0x20, name: "d" },
+        { col: 3, code: 0x21, name: "f" },
+        { col: 4, code: 0x22, name: "g" },
+        { col: 5, code: 0x23, name: "h" },
+        { col: 6, code: 0x24, name: "j" },
+        { col: 7, code: 0x25, name: "k" },
+        { col: 8, code: 0x26, name: "l" },
+        { col: 9, code: 0x27, name: ";" },
+        { col: 10, code: 0x28, name: ":" },
+        { col: 11, code: 0x2b, name: "]" },
+      ],
+      [
+        { col: 0, code: 0x2c, name: "z" },
+        { col: 1, code: 0x2d, name: "x" },
+        { col: 2, code: 0x2e, name: "c" },
+        { col: 3, code: 0x2f, name: "v" },
+        { col: 4, code: 0x30, name: "b" },
+        { col: 5, code: 0x31, name: "n" },
+        { col: 6, code: 0x32, name: "m" },
+        { col: 7, code: 0x33, name: "," },
+        { col: 8, code: 0x34, name: "." },
+        { col: 9, code: 0x35, name: "/" },
+        { col: 10, code: 0x73, name: "_" },
+      ],
+    ];
+
+    const compactName = (s) => String(s || "").replace(/\s+/g, "");
+
+    function formatPhysicalKeyLabel(name, code) {
+      if (!name) return "";
+      if (code === 0x7d && name === "\\") return "¥";
+      if (name.length === 1 && name >= "a" && name <= "z") {
+        return name.toUpperCase();
+      }
+      return name;
+    }
+
+    function buildMatrixGuide(mapInfo) {
+      const mapName = mapInfo?.name || "JIS106/109";
+      const upper = mapName.toUpperCase();
+      const byRow = new Map();
+      if (mapInfo?.matrix?.length) {
+        for (const item of mapInfo.matrix) {
+          if (!byRow.has(item.row)) byRow.set(item.row, []);
+          byRow.get(item.row).push(item);
+        }
+      } else {
+        DEFAULT_JIS_MATRIX.forEach((rowItems, rowIdx) => {
+          byRow.set(
+            rowIdx,
+            rowItems.map((it) => ({ ...it, row: rowIdx })),
+          );
+        });
+      }
+      const maxRow = Math.max(3, ...byRow.keys());
+      const rows = [];
+      const colCounts = [];
+      const keyNames = [];
+      const keyNameSet = new Set();
+      for (let r = 0; r <= maxRow; r++) {
+        const items = (byRow.get(r) || []).slice().sort((a, b) => a.col - b.col);
+        const maxCol = items.length ? Math.max(...items.map((x) => x.col)) : -1;
+        const rowArr = [];
+        for (let c = 0; c <= maxCol; c++) {
+          const found = items.find((x) => x.col === c);
+          if (found) {
+            rowArr.push({
+              row: r,
+              col: c,
+              code: found.code,
+              name: found.name,
+              label: formatPhysicalKeyLabel(found.name, found.code),
+              homing: found.code === 0x21 || found.code === 0x24,
+            });
+            if (!keyNameSet.has(found.name)) {
+              keyNameSet.add(found.name);
+              keyNames.push(found.name);
+            }
+          } else {
+            rowArr.push(null);
+          }
+        }
+        rows.push(rowArr);
+        colCounts.push(rowArr.length);
+      }
+      if (mapInfo?.free?.length) {
+        for (const item of mapInfo.free) {
+          if (!keyNameSet.has(item.name)) {
+            keyNameSet.add(item.name);
+            keyNames.push(item.name);
+          }
+        }
+      } else {
+        for (const n of ["space", "henkan", "muhenkan"]) {
+          if (!keyNameSet.has(n)) {
+            keyNameSet.add(n);
+            keyNames.push(n);
+          }
+        }
+      }
+      const offsets =
+        upper.includes("US101") || upper.includes("US104") || upper === "AX"
+          ? [0, 1.5, 1.75, 2.25]
+          : upper.includes("JIS")
+            ? [0, 0.5, 0.75, 1.25]
+            : [0, 0.4, 0.7, 1.1];
+      return {
+        name: mapName,
+        rows,
+        colCounts,
+        offsets,
+        keyNames,
+      };
+    }
+
+    function splitCsvFields(line) {
+      const fields = [];
+      let quote = null;
+      let escaped = false;
+      let start = 0;
+      for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (quote) {
+          if (escaped) {
+            escaped = false;
+          } else if (c === "\\") {
+            escaped = true;
+          } else if (c === quote) {
+            quote = null;
+          }
+        } else if (c === '"' || c === "'") {
+          quote = c;
+        } else if (c === ",") {
+          fields.push(line.slice(start, i));
+          start = i + 1;
+        }
+      }
+      if (quote) {
+        return { error: "引用符が閉じられていません", fields: null };
+      }
+      fields.push(line.slice(start));
+      return { error: null, fields };
+    }
+
+    function validateCellInput(value) {
+      const parsed = splitCsvFields(value);
+      if (parsed.error) return parsed.error;
+      if (parsed.fields.length > 1) {
+        return 'カンマを含める場合は "," のように引用符で囲んでください';
+      }
+      return null;
+    }
+
+    function parseChordTags(line) {
+      let rest = line;
+      const names = [];
+      while (rest.length > 0) {
+        if (!rest.startsWith("<")) return null;
+        const close = rest.indexOf(">", 1);
+        if (close < 0) return null;
+        const key = rest.slice(1, close);
+        if (!key || key.includes("<")) return null;
+        names.push(key);
+        rest = rest.slice(close + 1).trimStart();
+      }
+      return names.length ? names : null;
+    }
+
+    function classifyCellValue(raw) {
+      const t = (raw || "").trim();
+      if (!t || t === "無" || t.toLowerCase() === "xx") {
+        return { kind: "empty", display: t === "無" ? "無" : "—" };
+      }
+      if (t === '""') {
+        return { kind: "suppress", display: "無出力" };
+      }
+      return { kind: "assigned", display: t };
+    }
+
+    function sectionKindBadge(name) {
+      const c = compactName(name);
+      if (c === "機能キー") return { label: "機能キー", variant: "warning" };
+      if (c === "配列") return { label: "メタデータ", variant: "" };
+      if (c.startsWith("ローマ字")) return { label: "ローマ字", variant: "accent" };
+      if (c.startsWith("かな")) return { label: "かな", variant: "accent" };
+      if (c.startsWith("英数")) return { label: "英数", variant: "" };
+      if (c.startsWith("拡張親指")) return { label: "拡張親指", variant: "success" };
+      return { label: "配列面", variant: "" };
+    }
+
+    function parseLayoutTable(source) {
+      const hasTrailingNewline = source.endsWith("\n");
+      const body = source.endsWith("\r\n")
+        ? source.slice(0, -2)
+        : hasTrailingNewline
+          ? source.slice(0, -1)
+          : source;
+      const rawLines = body.length === 0 && !hasTrailingNewline ? [] : body.split(/\r?\n/);
+
+      const model = {
+        hasTrailingNewline,
+        preamble: [],
+        sections: [],
+      };
+
+      let currentSec = null;
+      let pendingBlanks = [];
+
+      const flushBlanksToCurrentPlane = () => {
+        if (!currentSec || currentSec.kind !== "matrix" || !pendingBlanks.length) return;
+        const plane = currentSec.planes[currentSec.planes.length - 1];
+        plane.trailingBlanks.push(...pendingBlanks);
+        pendingBlanks = [];
+      };
+
+      rawLines.forEach((rawLine, lineIndex) => {
+        const trimmed = rawLine.trim();
+        if (
+          trimmed.startsWith("[") &&
+          trimmed.endsWith("]") &&
+          trimmed.length > 2
+        ) {
+          flushBlanksToCurrentPlane();
+          const name = trimmed.slice(1, -1);
+          const compacted = compactName(name);
+          const kind =
+            compacted === "機能キー"
+              ? "function_keys"
+              : compacted === "配列"
+                ? "metadata"
+                : "matrix";
+          currentSec = {
+            id: "sec-" + model.sections.length,
+            name,
+            rawHeader: rawLine,
+            lineIndex,
+            kind,
+            planes:
+              kind === "matrix"
+                ? [
+                    {
+                      id: "sec-" + model.sections.length + "-plane-0",
+                      modifiers: [],
+                      rawTagLine: null,
+                      lineIndex,
+                      rows: [],
+                      trailingBlanks: [],
+                    },
+                  ]
+                : [],
+            entries: [],
+            lines: [],
+          };
+          model.sections.push(currentSec);
+          return;
+        }
+
+        if (!currentSec) {
+          model.preamble.push(rawLine);
+          return;
+        }
+
+        if (currentSec.kind === "metadata") {
+          currentSec.lines.push(rawLine);
+          return;
+        }
+
+        if (currentSec.kind === "function_keys") {
+          if (trimmed === "" || trimmed.startsWith(";")) {
+            currentSec.entries.push({
+              lineIndex,
+              rawLine,
+              isBlank: true,
+              from: "",
+              to: "",
+              dirty: false,
+            });
+          } else {
+            const comma = rawLine.indexOf(",");
+            const from = comma >= 0 ? rawLine.slice(0, comma).trim() : trimmed;
+            const to = comma >= 0 ? rawLine.slice(comma + 1).trim() : "";
+            currentSec.entries.push({
+              lineIndex,
+              rawLine,
+              isBlank: false,
+              from,
+              to,
+              dirty: false,
+            });
+          }
+          return;
+        }
+
+        // matrix section
+        if (trimmed === "" || trimmed.startsWith(";")) {
+          pendingBlanks.push(rawLine);
+          return;
+        }
+
+        if (
+          trimmed.startsWith("<") &&
+          (trimmed.endsWith(">") || !trimmed.includes(","))
+        ) {
+          flushBlanksToCurrentPlane();
+          const modifiers = parseChordTags(trimmed);
+          const planeIndex = currentSec.planes.length;
+          currentSec.planes.push({
+            id: currentSec.id + "-plane-" + planeIndex,
+            modifiers: modifiers || [],
+            rawTagLine: rawLine,
+            tagError: modifiers ? null : "同時打鍵タグの書式が正しくありません: " + trimmed,
+            lineIndex,
+            rows: [],
+            trailingBlanks: [],
+          });
+          return;
+        }
+
+        const plane = currentSec.planes[currentSec.planes.length - 1];
+        const parsed = splitCsvFields(rawLine);
+        plane.rows.push({
+          lineIndex,
+          rawLine,
+          blanksBefore: pendingBlanks,
+          cells: parsed.fields ? parsed.fields : [rawLine],
+          error: parsed.error,
+          dirty: false,
+        });
+        pendingBlanks = [];
+      });
+
+      flushBlanksToCurrentPlane();
+      return model;
+    }
+
+    function serializeLayoutTable(model, newline = "\n") {
+      const out = [];
+      for (const line of model.preamble) out.push(line);
+      for (const sec of model.sections) {
+        out.push(sec.rawHeader);
+        if (sec.kind === "metadata") {
+          for (const line of sec.lines) out.push(line);
+        } else if (sec.kind === "function_keys") {
+          for (const entry of sec.entries) {
+            if (entry.isBlank) {
+              out.push(entry.rawLine);
+            } else if (!entry.dirty) {
+              out.push(entry.rawLine);
+            } else {
+              out.push(`${entry.from},${entry.to}`);
+            }
+          }
+        } else {
+          for (const plane of sec.planes) {
+            if (plane.rawTagLine !== null) out.push(plane.rawTagLine);
+            for (const row of plane.rows) {
+              if (row.blanksBefore?.length) {
+                for (const b of row.blanksBefore) out.push(b);
+              }
+              out.push(row.dirty ? row.cells.join(",") : row.rawLine);
+            }
+            if (plane.trailingBlanks?.length) {
+              for (const b of plane.trailingBlanks) out.push(b);
+            }
+          }
+        }
+      }
+      if (out.length === 0) return "";
+      return out.join(newline) + (model.hasTrailingNewline ? newline : "");
+    }
+
+    function makeEmptyMatrixRows(guide) {
+      return guide.colCounts.map((count) => ({
+        lineIndex: -1,
+        rawLine: "",
+        blanksBefore: [],
+        cells: Array(Math.max(1, count)).fill(""),
+        error: null,
+        dirty: true,
+      }));
+    }
+
+    function formatPlaneLabel(modifiers) {
+      if (!modifiers || modifiers.length === 0) return "基本面（単打）";
+      return modifiers.map((m) => `<${m}>`).join("");
+    }
+
+    function countAssignedCells(plane) {
+      let count = 0;
+      for (const row of plane.rows) {
+        for (const cell of row.cells) {
+          const cls = classifyCellValue(cell);
+          if (cls.kind !== "empty") count++;
+        }
+      }
+      return count;
+    }
+
     /* ==================== PAGE: LAYOUT ==================== */
     function drawLayoutPage(id, ids) {
       const { inner } = pageFrame(
         "配列",
         "使用する配列と物理キーマップを選び、定義ファイルの管理や配列表の編集を行えます。",
+        null,
+        true,
       );
 
       // 1. Active layout card
@@ -2400,34 +3751,1343 @@
       };
 
       // 3. Layout table editor card
-      if (report) {
+      if (report?.definition && tableBase) {
         const editorCard = el(inner, "section", { class: "card" });
         const edHead = el(editorCard, "div", { class: "card-header" });
         const edHeadText = el(edHead, "div", { class: "card-header-text" });
         const edTitle = el(edHeadText, "h2", { class: "card-title" }, "キー配列・シフト面");
         const dirtyBadge = makeBadge(edTitle, "未保存の変更", "warning");
         dirtyBadge.hidden = !tableDirty();
+        const guide = buildMatrixGuide(report.keymapLayout);
+        makeBadge(edTitle, guide.name);
         el(
           edHeadText,
           "p",
           { class: "card-subtitle" },
-          "配列表やシフト面の定義を直接編集できます。同時打鍵・親指設定は専用タブから変更してください。",
+          "キーボードのマス目またはテキストで配列表・シフト面・機能キーを編集できます。同時打鍵・親指設定は専用タブから変更してください。",
         );
 
-        const edBody = el(editorCard, "div", { class: "card-body-pad" });
-        const editor = el(edBody, "textarea", {
-          class: "textarea textarea-table",
-          "aria-label": "キー配列・シフト面",
-          spellcheck: false,
+        // Mode switcher (Keyboard visual / Plain text)
+        const modeSwitch = el(edHead, "div", {
+          class: "segmented",
+          role: "tablist",
+          "aria-label": "配列表の表示モード",
         });
-        editor.value = tableDraft;
-        editor.oninput = () => {
-          const newline = tableBase.table.includes("\r\n") ? "\r\n" : "\n";
-          tableDraft = editor.value.replace(/\n/g, newline);
+        const visualModeBtn = el(modeSwitch, "button", {
+          type: "button",
+          class: "segmented-btn" + (tableEditorMode === "visual" ? " active" : ""),
+          role: "tab",
+          "aria-selected": String(tableEditorMode === "visual"),
+        });
+        visualModeBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8"/></svg><span>キーボード表示</span>';
+
+        const textModeBtn = el(modeSwitch, "button", {
+          type: "button",
+          class: "segmented-btn" + (tableEditorMode === "text" ? " active" : ""),
+          role: "tab",
+          "aria-selected": String(tableEditorMode === "text"),
+        });
+        textModeBtn.innerHTML =
+          '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>テキスト表示</span>';
+
+        const toolbar = el(editorCard, "div", { class: "table-toolbar" });
+        const editBarSlot = el(editorCard, "div");
+        const editorHost = el(editorCard, "div");
+
+        const tableNewline = () =>
+          tableBase.table.includes("\r\n") ? "\r\n" : "\n";
+
+        const syncDirtyState = (silent = false) => {
           const dirty = tableDirty();
           dirtyBadge.hidden = !dirty;
-          message(dirty ? "配列表に未保存の変更があります" : "", dirty ? "dirty" : "");
+          if (!silent) {
+            message(
+              dirty ? "配列表に未保存の変更があります" : "",
+              dirty ? "dirty" : "",
+            );
+          }
         };
+
+        let activeModel = parseLayoutTable(tableDraft);
+        let activeTextarea = null;
+        let visualScrollEl = null;
+        let keyButtonMap = new Map();
+        let planeCountBadgeMap = new Map();
+        let cellNavOrder = [];
+
+        const cellKeyStr = (secIndex, planeIndex, row, col) =>
+          `${secIndex}:${planeIndex}:${row}:${col}`;
+
+        const commitModel = (silent = false) => {
+          tableDraft = serializeLayoutTable(activeModel, tableNewline());
+          syncDirtyState(silent);
+        };
+
+        const flashElement = (node) => {
+          if (!node) return;
+          node.classList.remove("is-jump-target");
+          void node.offsetWidth;
+          node.classList.add("is-jump-target");
+        };
+
+        const animateRemoveElement = (node, gapPx, onDone) => {
+          if (!node || node.dataset.removing === "1") return;
+          node.dataset.removing = "1";
+          const reducedMotion = Boolean(
+            typeof window !== "undefined" &&
+              typeof window.matchMedia === "function" &&
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+          );
+          if (reducedMotion || typeof node.getBoundingClientRect !== "function") {
+            onDone();
+            return;
+          }
+          const startHeight = node.getBoundingClientRect().height;
+          const isFirstChild = !node.previousElementSibling;
+          const hasNextSibling = Boolean(node.nextElementSibling);
+          node.style.height = startHeight + "px";
+          node.style.boxSizing = "border-box";
+          node.style.overflow = "hidden";
+          node.style.pointerEvents = "none";
+          node.classList.add("is-removing");
+          // Commit initial height before triggering transitions
+          void node.offsetHeight;
+          node.classList.add("is-removing-fade");
+          setTimeout(() => {
+            node.classList.add("is-removing-collapse");
+            if (!isFirstChild) {
+              node.style.marginTop = "0px";
+            } else if (hasNextSibling) {
+              node.style.marginBottom = -gapPx + "px";
+            }
+          }, 95);
+          setTimeout(() => {
+            if (visualScrollEl) tableScrollTop = visualScrollEl.scrollTop;
+            onDone();
+          }, 375);
+        };
+
+        const jumpToTarget = (jumpId) => {
+          if (!jumpId) return;
+          if (tableEditorMode === "visual") {
+            const target = visualScrollEl?.querySelector(
+              `[data-jump-id="${CSS.escape(jumpId)}"]`,
+            );
+            if (!target) return;
+            if (
+              typeof visualScrollEl.getBoundingClientRect === "function" &&
+              typeof target.getBoundingClientRect === "function" &&
+              typeof visualScrollEl.scrollTo === "function"
+            ) {
+              const containerRect = visualScrollEl.getBoundingClientRect();
+              const targetRect = target.getBoundingClientRect();
+              const nextTop =
+                visualScrollEl.scrollTop +
+                (targetRect.top - containerRect.top) -
+                12;
+              visualScrollEl.scrollTo({
+                top: Math.max(0, nextTop),
+                behavior: "smooth",
+              });
+            } else {
+              target.scrollIntoView({ behavior: "smooth", block: "start" });
+            }
+            flashElement(target);
+          } else if (activeTextarea) {
+            const latestModel = parseLayoutTable(tableDraft);
+            let targetLine = null;
+            for (const sec of latestModel.sections) {
+              if (sec.id === jumpId) {
+                targetLine = sec.lineIndex;
+                break;
+              }
+              if (sec.kind === "matrix") {
+                for (const plane of sec.planes) {
+                  if (plane.id === jumpId) {
+                    targetLine = plane.lineIndex;
+                    break;
+                  }
+                }
+              }
+              if (targetLine !== null) break;
+            }
+            if (targetLine === null) return;
+            const rawLines = activeTextarea.value.split("\n");
+            let startOffset = 0;
+            for (let i = 0; i < targetLine && i < rawLines.length; i++) {
+              startOffset += rawLines[i].length + 1;
+            }
+            const endOffset =
+              startOffset +
+              (rawLines[targetLine]?.replace(/\r$/, "").length ?? 0);
+            activeTextarea.focus();
+            activeTextarea.setSelectionRange(startOffset, endOffset);
+            const cs = getComputedStyle(activeTextarea);
+            const lh = parseFloat(cs.lineHeight) || 20;
+            activeTextarea.scrollTop = Math.max(0, targetLine * lh - lh * 1.2);
+          }
+        };
+
+        const addSectionByName = (secName) => {
+          if (!secName) return;
+          activeModel = parseLayoutTable(tableDraft);
+          const normalized = compactName(secName);
+          if (
+            activeModel.sections.some(
+              (s) => compactName(s.name) === normalized,
+            )
+          ) {
+            message(`セクション [${secName}] はすでに存在します`, "error");
+            return;
+          }
+          // Ensure blank line before newly added section if there is prior content
+          if (activeModel.sections.length > 0) {
+            const prev = activeModel.sections[activeModel.sections.length - 1];
+            if (prev.kind === "matrix") {
+              const lastPlane = prev.planes[prev.planes.length - 1];
+              if (lastPlane && lastPlane.trailingBlanks.length === 0) {
+                lastPlane.trailingBlanks.push("");
+              }
+            } else if (prev.kind === "function_keys") {
+              const lastEntry = prev.entries[prev.entries.length - 1];
+              if (!lastEntry || !lastEntry.isBlank) {
+                prev.entries.push({
+                  lineIndex: -1,
+                  rawLine: "",
+                  isBlank: true,
+                  from: "",
+                  to: "",
+                  dirty: false,
+                });
+              }
+            } else if (prev.kind === "metadata") {
+              if (prev.lines.length === 0 || prev.lines[prev.lines.length - 1].trim() !== "") {
+                prev.lines.push("");
+              }
+            }
+          }
+          const newIndex = activeModel.sections.length;
+          const newId = "sec-" + newIndex;
+          const isFunc = normalized === "機能キー";
+          const newSection = {
+            id: newId,
+            name: secName,
+            rawHeader: `[${secName}]`,
+            lineIndex: -1,
+            kind: isFunc ? "function_keys" : "matrix",
+            planes: isFunc
+              ? []
+              : [
+                  {
+                    id: newId + "-plane-0",
+                    modifiers: [],
+                    rawTagLine: null,
+                    lineIndex: -1,
+                    rows: makeEmptyMatrixRows(guide),
+                    trailingBlanks: [],
+                  },
+                ],
+            entries: [],
+            lines: [],
+          };
+          activeModel.sections.push(newSection);
+          activeModel.hasTrailingNewline = true;
+          commitModel();
+          if (!isFunc && tableEditorMode === "visual") {
+            selectedCellKey = {
+              secIndex: newIndex,
+              planeIndex: 0,
+              row: 0,
+              col: 0,
+            };
+          } else {
+            selectedCellKey = null;
+          }
+          pendingJumpTarget = newId;
+          renderEditorAll();
+          message(`セクション [${secName}] を追加しました`, "dirty");
+        };
+
+        const renderToolbar = () => {
+          toolbar.replaceChildren();
+          const model = parseLayoutTable(tableDraft);
+          const existingSet = new Set(
+            model.sections.map((s) => compactName(s.name)),
+          );
+
+          const rowTop = el(toolbar, "div", { class: "table-toolbar-row" });
+
+          // Jump to existing section / subplane
+          const jumpGroup = el(rowTop, "div", { class: "table-toolbar-group" });
+          el(jumpGroup, "span", { class: "table-toolbar-label" }, "移動先:");
+          const jumpSel = el(jumpGroup, "select", {
+            class: "select",
+            "aria-label": "既存のセクションへ移動",
+          });
+          if (model.sections.length === 0) {
+            jumpSel.add(new Option("（セクションがありません）", ""));
+            jumpSel.disabled = true;
+          } else {
+            jumpSel.add(new Option("セクション・面を選択して移動…", ""));
+            for (const sec of model.sections) {
+              const secLabel =
+                sec.kind === "matrix" && sec.planes.length > 1
+                  ? `[${sec.name}]（同時打鍵 ${sec.planes.length - 1} 面）`
+                  : `[${sec.name}]`;
+              jumpSel.add(new Option(secLabel, sec.id));
+              if (sec.kind === "matrix" && sec.planes.length > 1) {
+                for (let pi = 1; pi < sec.planes.length; pi++) {
+                  const p = sec.planes[pi];
+                  const tag =
+                    p.modifiers.length > 0
+                      ? formatPlaneLabel(p.modifiers)
+                      : (p.rawTagLine || "").trim();
+                  jumpSel.add(
+                    new Option(`　└ ${tag}（${countAssignedCells(p)} 件）`, p.id),
+                  );
+                }
+              }
+            }
+          }
+          jumpSel.onchange = () => {
+            if (!jumpSel.value) return;
+            jumpToTarget(jumpSel.value);
+            jumpSel.value = "";
+          };
+
+          // Add section from candidates
+          const addGroup = el(rowTop, "div", { class: "table-toolbar-group" });
+          el(addGroup, "span", { class: "table-toolbar-label" }, "セクション追加:");
+          const addSel = el(addGroup, "select", {
+            class: "select",
+            "aria-label": "追加するセクション候補",
+          });
+          let firstAvailable = "";
+          for (const group of LAYOUT_SECTION_GROUPS) {
+            const optgroup = el(addSel, "optgroup", { label: group.label });
+            for (const item of group.items) {
+              const exists = existingSet.has(compactName(item));
+              const opt = new Option(
+                exists ? `[${item}]（追加済み）` : `[${item}]`,
+                item,
+              );
+              opt.disabled = exists;
+              if (!exists && !firstAvailable) firstAvailable = item;
+              optgroup.append(opt);
+            }
+          }
+          if (firstAvailable) {
+            addSel.value = firstAvailable;
+          }
+          const addBtn = el(
+            addGroup,
+            "button",
+            {
+              type: "button",
+              class: "btn btn-sm btn-subtle",
+              disabled: !firstAvailable,
+            },
+            "追加",
+          );
+          addBtn.onclick = () => {
+            if (addSel.value) addSectionByName(addSel.value);
+          };
+
+          // Quick jump pills for existing top-level sections
+          if (model.sections.length > 0) {
+            const pills = el(toolbar, "div", {
+              class: "section-pills",
+              "aria-label": "セクション一覧",
+            });
+            for (const sec of model.sections) {
+              const pill = el(pills, "button", {
+                type: "button",
+                class: "section-pill",
+                title: `[${sec.name}] へスクロール移動`,
+              });
+              el(pill, "span", {}, `[${sec.name}]`);
+              if (sec.kind === "matrix" && sec.planes.length > 1) {
+                el(
+                  pill,
+                  "span",
+                  { class: "section-pill-count" },
+                  `+${sec.planes.length - 1}`,
+                );
+              }
+              pill.onclick = () => jumpToTarget(sec.id);
+            }
+          }
+        };
+
+        const updateKeyButtonVisual = (secIndex, planeIndex, row, col) => {
+          const btn = keyButtonMap.get(cellKeyStr(secIndex, planeIndex, row, col));
+          const sec = activeModel.sections[secIndex];
+          const plane = sec?.planes?.[planeIndex];
+          if (!btn || !plane) return;
+          const dataRow = plane.rows[row];
+          const rawVal =
+            dataRow && col < dataRow.cells.length ? dataRow.cells[col] : "";
+          const phys = guide.rows[row]?.[col] || null;
+          const isChordMod = Boolean(phys && plane.modifiers.includes(phys.name));
+          const info = classifyCellValue(rawVal);
+
+          btn.classList.toggle("is-empty", info.kind === "empty" && !isChordMod);
+          btn.classList.toggle("is-suppress", info.kind === "suppress");
+          btn.classList.toggle("is-chord-mod", isChordMod);
+
+          const valEl = btn.querySelector(".kgrid-val");
+          if (valEl) {
+            const textVal = isChordMod && info.kind === "empty" ? "同時" : info.display;
+            valEl.textContent = textVal;
+            valEl.classList.remove("is-len-md", "is-len-lg");
+            if (info.kind === "assigned") {
+              if (textVal.length >= 6) valEl.classList.add("is-len-lg");
+              else if (textVal.length >= 3) valEl.classList.add("is-len-md");
+            }
+          }
+          const physLabel = phys
+            ? `${phys.label} (${phys.name})`
+            : `範囲外 行${row + 1}・列${col + 1}`;
+          btn.title = `${physLabel}\n定義: ${rawVal.trim() === "" ? "（空欄 / 透過）" : rawVal}`;
+
+          const badge = planeCountBadgeMap.get(`${secIndex}:${planeIndex}`);
+          if (badge) {
+            badge.textContent = `${countAssignedCells(plane)} 件`;
+          }
+        };
+
+        const ensureCellRowCol = (plane, row, col) => {
+          while (plane.rows.length <= row) {
+            const r = plane.rows.length;
+            const len = Math.max(guide.colCounts[r] || 1, r === row ? col + 1 : 1);
+            plane.rows.push({
+              lineIndex: -1,
+              rawLine: "",
+              blanksBefore: [],
+              cells: Array(len).fill(""),
+              error: null,
+              dirty: true,
+            });
+          }
+          const targetRow = plane.rows[row];
+          while (targetRow.cells.length <= col) {
+            targetRow.cells.push("");
+          }
+          return targetRow;
+        };
+
+        const renderEditBar = (focusInput = false) => {
+          editBarSlot.replaceChildren();
+          if (tableEditorMode !== "visual") return;
+
+          const bar = el(editBarSlot, "div", { class: "kedit-bar" });
+          const sel = selectedCellKey;
+          const sec = sel ? activeModel.sections[sel.secIndex] : null;
+          const plane =
+            sec?.kind === "matrix" ? sec.planes[sel.planeIndex] : null;
+
+          if (!sel || !sec || !plane) {
+            bar.classList.add("is-idle");
+            el(
+              bar,
+              "div",
+              { class: "kedit-bar-idle" },
+              "マス目のキーをクリックすると、割り当て文字や編集コマンドを編集できます。（Tab / Enter で次のキーへ連続移動）",
+            );
+            return;
+          }
+
+          const { secIndex, planeIndex, row, col } = sel;
+          const phys = guide.rows[row]?.[col] || null;
+          const dataRow = plane.rows[row];
+          const currentVal =
+            dataRow && col < dataRow.cells.length ? dataRow.cells[col] : "";
+
+          const meta = el(bar, "div", { class: "kedit-bar-meta" });
+          el(
+            meta,
+            "span",
+            { class: "kedit-key-badge" },
+            phys ? phys.label : `R${row + 1}C${col + 1}`,
+          );
+          const ctxParts = [
+            `[${sec.name}]`,
+            plane.modifiers.length ? formatPlaneLabel(plane.modifiers) : "基本面",
+            `行${row + 1}・列${col + 1}`,
+          ];
+          if (!phys) ctxParts.push("キーマップ範囲外");
+          el(meta, "span", { class: "kedit-ctx-text" }, ctxParts.join("  /  "));
+
+          const controls = el(bar, "div", { class: "kedit-bar-controls" });
+          const input = el(controls, "input", {
+            type: "text",
+            class: "input kedit-input",
+            value: currentVal,
+            placeholder: "出力文字・編集キー（空欄で透過）",
+            spellcheck: false,
+            "aria-label": "選択キーの割り当て",
+          });
+
+          const errorBox = el(bar, "div", { class: "kedit-error", hidden: true });
+
+          const applyVal = (nextVal) => {
+            const err = validateCellInput(nextVal);
+            if (err) {
+              input.classList.add("is-invalid");
+              errorBox.textContent = err;
+              errorBox.hidden = false;
+              return false;
+            }
+            input.classList.remove("is-invalid");
+            errorBox.hidden = true;
+            const targetRow = ensureCellRowCol(plane, row, col);
+            if (targetRow.cells[col] !== nextVal) {
+              targetRow.cells[col] = nextVal;
+              targetRow.dirty = true;
+              commitModel();
+              updateKeyButtonVisual(secIndex, planeIndex, row, col);
+            }
+            return true;
+          };
+
+          input.oninput = () => applyVal(input.value);
+
+          const moveRelative = (delta) => {
+            const curStr = cellKeyStr(secIndex, planeIndex, row, col);
+            const idx = cellNavOrder.findIndex((item) => item.key === curStr);
+            if (idx < 0) return;
+            const next = cellNavOrder[idx + delta];
+            if (next) {
+              selectCell(next.secIndex, next.planeIndex, next.row, next.col, {
+                focusInput: true,
+                scrollIntoView: true,
+              });
+            }
+          };
+
+          input.onkeydown = (e) => {
+            if (e.isComposing) return;
+            if (e.key === "Enter") {
+              e.preventDefault();
+              moveRelative(1);
+            } else if (e.key === "Tab") {
+              e.preventDefault();
+              moveRelative(e.shiftKey ? -1 : 1);
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              input.blur();
+            }
+          };
+
+          const insertTokenAtCursor = (token, replaceAll = false) => {
+            if (replaceAll) {
+              input.value = token;
+              applyVal(token);
+              input.focus();
+              input.select();
+              return;
+            }
+            const cur = input.value;
+            const start =
+              typeof input.selectionStart === "number"
+                ? input.selectionStart
+                : cur.length;
+            const end =
+              typeof input.selectionEnd === "number"
+                ? input.selectionEnd
+                : cur.length;
+            const nextVal = cur.slice(0, start) + token + cur.slice(end);
+            input.value = nextVal;
+            applyVal(nextVal);
+            const caret = start + token.length;
+            input.focus();
+            if (typeof input.setSelectionRange === "function") {
+              input.setSelectionRange(caret, caret);
+            }
+          };
+
+          const btnGroup = el(controls, "div", { class: "kedit-btn-group" });
+
+          el(
+            btnGroup,
+            "button",
+            {
+              type: "button",
+              class: "btn btn-sm",
+              title: "空欄にして未割当（透過）にします",
+            },
+            "クリア",
+          ).onclick = () => {
+            input.value = "";
+            applyVal("");
+            input.focus();
+          };
+
+          el(
+            btnGroup,
+            "button",
+            {
+              type: "button",
+              class: "btn btn-sm",
+              title: "左の入力欄に「無」を入力します",
+            },
+            "無出力 (無)",
+          ).onclick = () => {
+            insertTokenAtCursor("無", true);
+          };
+
+          const specialToggleBtn = el(
+            btnGroup,
+            "button",
+            {
+              type: "button",
+              class:
+                "btn btn-sm" + (specialKeysOpen ? " btn-subtle" : ""),
+              "aria-expanded": String(specialKeysOpen),
+              title: "修飾キー（S/C/A/W）・特殊キー（逃/入/後など）・F1〜F12（機1〜機12）を挿入",
+            },
+            specialKeysOpen ? "特殊キー ▴" : "特殊キー ▾",
+          );
+          specialToggleBtn.onmousedown = (e) => e.preventDefault();
+          specialToggleBtn.onclick = () => {
+            specialKeysOpen = !specialKeysOpen;
+            specialToggleBtn.classList.toggle("btn-subtle", specialKeysOpen);
+            specialToggleBtn.setAttribute(
+              "aria-expanded",
+              String(specialKeysOpen),
+            );
+            specialToggleBtn.textContent = specialKeysOpen
+              ? "特殊キー ▴"
+              : "特殊キー ▾";
+            specialPanel.hidden = !specialKeysOpen;
+          };
+
+          // Collapsible special/modifier key insertion panel
+          const specialPanel = el(editBarSlot, "div", {
+            class: "kedit-special-panel",
+            hidden: !specialKeysOpen,
+          });
+          const spHead = el(specialPanel, "div", { class: "kspec-head" });
+          el(
+            spHead,
+            "span",
+            {},
+            "クリックで左の入力欄へ挿入（修飾キーは前置して組み合わせてください）",
+          );
+          el(
+            spHead,
+            "span",
+            { class: "kspec-example" },
+            "例: S左 (Shift+←) / C1 (Ctrl+1) / 機7 (F7)",
+          );
+
+          const specialGroups = [
+            {
+              label: "修飾キー (前置)",
+              isMod: true,
+              items: [
+                ["S", "Shift", "Shift を前置します"],
+                ["C", "Ctrl", "Ctrl を前置します"],
+                ["A", "Alt", "Alt を前置します"],
+                [
+                  "W",
+                  windows ? "Win" : "Cmd",
+                  "Windows キー（macOS では Command キー）を前置します",
+                ],
+              ],
+            },
+            {
+              label: "編集・制御キー",
+              items: [
+                ["逃", "Esc", "Esc キー"],
+                ["入", "Enter", "Enter キー"],
+                ["空", "Space", "Space キー"],
+                ["後", "BackSpace", "BackSpace キー"],
+                ["消", "Delete", "Delete キー"],
+                ["挿", "Insert", "Insert キー"],
+                ["変", "変換", "変換キー"],
+              ],
+            },
+            {
+              label: "カーソル・移動",
+              items: [
+                ["上", "↑", "上矢印 (Up)"],
+                ["下", "↓", "下矢印 (Down)"],
+                ["左", "←", "左矢印 (Left)"],
+                ["右", "→", "右矢印 (Right)"],
+                ["家", "Home", "Home キー"],
+                ["終", "End", "End キー"],
+                ["前", "Page Up", "Page Up キー"],
+                ["次", "Page Down", "Page Down キー"],
+              ],
+            },
+            {
+              label: "F1〜F12",
+              items: Array.from({ length: 12 }, (_, i) => [
+                `機${i + 1}`,
+                `F${i + 1}`,
+                `F${i + 1} キー（機${i + 1}）`,
+              ]),
+            },
+            {
+              label: "IME・その他",
+              items: [
+                ["日", "IMEオン", "日本語入力 (IME) オン"],
+                ["英", "IMEオフ", "英数入力 (IME) オフ"],
+                ['""', "打鍵無効", '""（押下を消費して何も出力しない）', true],
+              ],
+            },
+          ];
+
+          for (const group of specialGroups) {
+            const gRow = el(specialPanel, "div", { class: "kspec-group" });
+            el(gRow, "span", { class: "kspec-group-label" }, group.label);
+            const gBtns = el(gRow, "div", { class: "kspec-btns" });
+            for (const [token, desc, tip, replaceAll] of group.items) {
+              const btn = el(gBtns, "button", {
+                type: "button",
+                class: "kspec-btn" + (group.isMod ? " is-mod" : ""),
+                title: tip,
+                "data-token": token,
+              });
+              el(btn, "span", { class: "kspec-tok" }, token);
+              el(btn, "span", { class: "kspec-desc" }, desc);
+              btn.onmousedown = (e) => e.preventDefault();
+              btn.onclick = () => insertTokenAtCursor(token, Boolean(replaceAll));
+            }
+          }
+
+          if (focusInput) {
+            input.focus();
+            input.select();
+          }
+        };
+
+        const selectCell = (
+          secIndex,
+          planeIndex,
+          row,
+          col,
+          opts = {},
+        ) => {
+          if (selectedCellKey) {
+            const prevBtn = keyButtonMap.get(
+              cellKeyStr(
+                selectedCellKey.secIndex,
+                selectedCellKey.planeIndex,
+                selectedCellKey.row,
+                selectedCellKey.col,
+              ),
+            );
+            prevBtn?.classList.remove("is-selected");
+          }
+          selectedCellKey = { secIndex, planeIndex, row, col };
+          const nextBtn = keyButtonMap.get(
+            cellKeyStr(secIndex, planeIndex, row, col),
+          );
+          if (nextBtn) {
+            nextBtn.classList.add("is-selected");
+            if (opts.scrollIntoView) {
+              nextBtn.scrollIntoView({ block: "nearest", inline: "nearest" });
+            }
+          }
+          renderEditBar(Boolean(opts.focusInput));
+        };
+
+        const renderVisualEditor = () => {
+          editorHost.replaceChildren();
+          activeTextarea = null;
+          keyButtonMap = new Map();
+          planeCountBadgeMap = new Map();
+          cellNavOrder = [];
+          activeModel = parseLayoutTable(tableDraft);
+
+          // Ensure datalists for function keys exist inside editorHost
+          const srcList = el(editorHost, "datalist", { id: "kikyo-fkey-sources" });
+          for (const k of FUNCTION_KEY_SOURCES) {
+            el(srcList, "option", { value: k });
+          }
+          const dstList = el(editorHost, "datalist", { id: "kikyo-fkey-targets" });
+          for (const k of FUNCTION_KEY_TARGETS) {
+            el(dstList, "option", { value: k });
+          }
+
+          renderEditBar(false);
+
+          const scrollEl = el(editorHost, "div", { class: "table-visual-scroll" });
+          visualScrollEl = scrollEl;
+          scrollEl.onscroll = () => {
+            tableScrollTop = scrollEl.scrollTop;
+          };
+
+          if (activeModel.sections.length === 0) {
+            el(
+              scrollEl,
+              "div",
+              { class: "table-visual-empty" },
+              "セクションがまだありません。上の「セクション追加」から [ローマ字シフト無し] などを追加してください。",
+            );
+            return;
+          }
+
+          activeModel.sections.forEach((sec, secIndex) => {
+            const secCard = el(scrollEl, "div", {
+              class: "ksec-card",
+              "data-jump-id": sec.id,
+            });
+            const secHead = el(secCard, "div", { class: "ksec-head" });
+            const secHeadLeft = el(secHead, "div", { class: "ksec-head-left" });
+            el(secHeadLeft, "h3", { class: "ksec-title" }, `[${sec.name}]`);
+            const badgeInfo = sectionKindBadge(sec.name);
+            makeBadge(secHeadLeft, badgeInfo.label, badgeInfo.variant);
+            if (sec.kind === "matrix" && sec.planes.length > 1) {
+              makeBadge(secHeadLeft, `同時打鍵 ${sec.planes.length - 1} 面`);
+            }
+
+            const secActions = el(secHead, "div", { class: "ksec-head-actions" });
+            let chordAdderEl = null;
+
+            if (sec.kind === "matrix") {
+              const toggleChordBtn = el(
+                secActions,
+                "button",
+                { type: "button", class: "btn btn-sm btn-subtle" },
+                "＋ 同時打鍵面",
+              );
+
+              chordAdderEl = el(secCard, "div", {
+                class: "chord-adder",
+                hidden: true,
+              });
+              let chosenMods = [];
+
+              const renderChordAdder = () => {
+                chordAdderEl.replaceChildren();
+                el(chordAdderEl, "span", { class: "table-toolbar-label" }, "同時打鍵キー:");
+                const tagsWrap = el(chordAdderEl, "div", {
+                  class: "chord-adder-tags",
+                });
+                if (chosenMods.length === 0) {
+                  el(
+                    tagsWrap,
+                    "span",
+                    { class: "setting-hint", style: { marginTop: "0" } },
+                    "（未選択）",
+                  );
+                } else {
+                  chosenMods.forEach((mod, idx) => {
+                    const tag = el(tagsWrap, "span", {
+                      class: "chord-adder-tag",
+                    });
+                    el(tag, "span", {}, `<${mod}>`);
+                    const rm = el(
+                      tag,
+                      "button",
+                      { type: "button", "aria-label": `${mod} を外す` },
+                      "×",
+                    );
+                    rm.onclick = () => {
+                      chosenMods.splice(idx, 1);
+                      renderChordAdder();
+                    };
+                  });
+                }
+
+                const keySel = el(chordAdderEl, "select", {
+                  class: "select",
+                  "aria-label": "同時打鍵に追加するキー",
+                });
+                keySel.add(new Option("キーを選択…", ""));
+                for (const name of guide.keyNames) {
+                  if (chosenMods.includes(name)) continue;
+                  const label =
+                    name.length === 1 && name >= "a" && name <= "z"
+                      ? `${name.toUpperCase()} (<${name}>)`
+                      : `<${name}>`;
+                  keySel.add(new Option(label, name));
+                }
+                keySel.onchange = () => {
+                  if (keySel.value && !chosenMods.includes(keySel.value)) {
+                    chosenMods.push(keySel.value);
+                    renderChordAdder();
+                  }
+                };
+
+                const createBtn = el(
+                  chordAdderEl,
+                  "button",
+                  {
+                    type: "button",
+                    class: "btn btn-sm btn-primary",
+                    disabled: chosenMods.length === 0,
+                  },
+                  "面を追加",
+                );
+                createBtn.onclick = () => {
+                  if (!chosenMods.length) return;
+                  const exists = sec.planes.some(
+                    (p) =>
+                      p.modifiers.length === chosenMods.length &&
+                      p.modifiers.every((m, i) => m === chosenMods[i]),
+                  );
+                  if (exists) {
+                    message(
+                      `${formatPlaneLabel(chosenMods)} はこのセクションにすでに存在します`,
+                      "error",
+                    );
+                    return;
+                  }
+                  const prevPlane = sec.planes[sec.planes.length - 1];
+                  if (prevPlane && prevPlane.trailingBlanks.length === 0) {
+                    prevPlane.trailingBlanks.push("");
+                  }
+                  const newPlaneIndex = sec.planes.length;
+                  const newPlaneId = `${sec.id}-plane-${newPlaneIndex}`;
+                  const tagText = formatPlaneLabel(chosenMods);
+                  sec.planes.push({
+                    id: newPlaneId,
+                    modifiers: chosenMods.slice(),
+                    rawTagLine: tagText,
+                    lineIndex: -1,
+                    rows: makeEmptyMatrixRows(guide),
+                    trailingBlanks: [],
+                  });
+                  commitModel();
+                  selectedCellKey = {
+                    secIndex,
+                    planeIndex: newPlaneIndex,
+                    row: 0,
+                    col: 0,
+                  };
+                  pendingJumpTarget = newPlaneId;
+                  renderEditorAll();
+                  message(
+                    `[${sec.name}] に同時打鍵面 ${tagText} を追加しました`,
+                    "dirty",
+                  );
+                };
+
+                el(
+                  chordAdderEl,
+                  "button",
+                  { type: "button", class: "btn btn-sm btn-ghost" },
+                  "閉じる",
+                ).onclick = () => {
+                  chordAdderEl.hidden = true;
+                };
+              };
+
+              toggleChordBtn.onclick = () => {
+                chordAdderEl.hidden = !chordAdderEl.hidden;
+                if (!chordAdderEl.hidden) {
+                  chosenMods = [];
+                  renderChordAdder();
+                }
+              };
+            }
+
+            el(
+              secActions,
+              "button",
+              {
+                type: "button",
+                class: "btn btn-sm btn-ghost",
+                style: { color: "var(--danger)" },
+                title: `[${sec.name}] セクションを削除`,
+              },
+              "削除",
+            ).onclick = () => {
+              if (!confirm(`セクション [${sec.name}] を削除しますか？`)) return;
+              const removedName = sec.name;
+              animateRemoveElement(secCard, 16, () => {
+                const curIdx = activeModel.sections.indexOf(sec);
+                if (curIdx >= 0) activeModel.sections.splice(curIdx, 1);
+                selectedCellKey = null;
+                commitModel();
+                renderEditorAll();
+                message(`セクション [${removedName}] を削除しました`, "dirty");
+              });
+            };
+
+            const secBody = el(secCard, "div", { class: "ksec-body" });
+
+            if (sec.kind === "function_keys") {
+              const list = el(secBody, "div", { class: "fkey-list" });
+              const activeEntries = sec.entries
+                .map((entry, idx) => ({ entry, idx }))
+                .filter(({ entry }) => !entry.isBlank);
+
+              if (activeEntries.length === 0) {
+                el(
+                  list,
+                  "div",
+                  { class: "fkey-empty" },
+                  "機能キーの割当はまだありません。下のボタンから追加できます（例: 左Alt → 拡張1）。",
+                );
+              }
+
+              for (const { entry, idx } of activeEntries) {
+                const frow = el(list, "div", { class: "fkey-row" });
+                const fromInput = el(frow, "input", {
+                  type: "text",
+                  class: "input",
+                  list: "kikyo-fkey-sources",
+                  value: entry.from,
+                  placeholder: "置換元キー（例: 左Alt）",
+                  "aria-label": "置換元キー",
+                });
+                el(frow, "span", { class: "fkey-arrow" }, "→");
+                const toInput = el(frow, "input", {
+                  type: "text",
+                  class: "input",
+                  list: "kikyo-fkey-targets",
+                  value: entry.to,
+                  placeholder: "置換先キー（例: 拡張1）",
+                  "aria-label": "置換先キー",
+                });
+                fromInput.oninput = () => {
+                  entry.from = fromInput.value.trim();
+                  entry.dirty = true;
+                  commitModel();
+                };
+                toInput.oninput = () => {
+                  entry.to = toInput.value.trim();
+                  entry.dirty = true;
+                  commitModel();
+                };
+                el(
+                  frow,
+                  "button",
+                  { type: "button", class: "btn btn-sm btn-danger" },
+                  "削除",
+                ).onclick = () => {
+                  sec.entries.splice(idx, 1);
+                  commitModel();
+                  renderEditorAll();
+                };
+              }
+
+              const addFkeyWrap = el(secBody, "div", {
+                class: "setting-control",
+                style: { marginTop: "4px" },
+              });
+              el(
+                addFkeyWrap,
+                "button",
+                { type: "button", class: "btn btn-sm btn-subtle" },
+                "＋ 機能キー割当を追加",
+              ).onclick = () => {
+                // Insert before trailing blanks
+                let insertAt = sec.entries.length;
+                while (insertAt > 0 && sec.entries[insertAt - 1].isBlank) {
+                  insertAt--;
+                }
+                sec.entries.splice(insertAt, 0, {
+                  lineIndex: -1,
+                  rawLine: "",
+                  isBlank: false,
+                  from: "",
+                  to: "",
+                  dirty: true,
+                });
+                commitModel();
+                renderEditorAll();
+              };
+            } else if (sec.kind === "metadata") {
+              const metaArea = el(secBody, "textarea", {
+                class: "textarea kmeta-textarea",
+                spellcheck: false,
+                "aria-label": `[${sec.name}] の内容`,
+              });
+              metaArea.value = sec.lines.join("\n");
+              metaArea.oninput = () => {
+                sec.lines = metaArea.value.split("\n");
+                commitModel();
+              };
+            } else {
+              // Matrix planes
+              sec.planes.forEach((plane, planeIndex) => {
+                const planeBox = el(secBody, "div", {
+                  class: "kplane",
+                  "data-jump-id": plane.id,
+                });
+                const pHead = el(planeBox, "div", { class: "kplane-head" });
+                const pHeadLeft = el(pHead, "div", { class: "kplane-head-left" });
+                if (planeIndex === 0) {
+                  el(pHeadLeft, "span", { class: "kplane-base-label" }, "基本面（単打）");
+                } else {
+                  const tagStr =
+                    plane.modifiers.length > 0
+                      ? formatPlaneLabel(plane.modifiers)
+                      : (plane.rawTagLine || "").trim();
+                  el(pHeadLeft, "span", { class: "kplane-tag" }, tagStr);
+                  el(
+                    pHeadLeft,
+                    "span",
+                    { class: "setting-hint", style: { marginTop: "0" } },
+                    `${plane.modifiers.length + 1} 打鍵同時押し面`,
+                  );
+                }
+                const countBadge = makeBadge(
+                  pHeadLeft,
+                  `${countAssignedCells(plane)} 件`,
+                );
+                planeCountBadgeMap.set(`${secIndex}:${planeIndex}`, countBadge);
+
+                if (planeIndex > 0) {
+                  const pActions = el(pHead, "div", { class: "ksec-head-actions" });
+                  el(
+                    pActions,
+                    "button",
+                    {
+                      type: "button",
+                      class: "btn btn-sm btn-ghost",
+                      style: { color: "var(--danger)", padding: "3px 8px" },
+                    },
+                    "面を削除",
+                  ).onclick = () => {
+                    const label =
+                      plane.modifiers.length > 0
+                        ? formatPlaneLabel(plane.modifiers)
+                        : (plane.rawTagLine || "").trim();
+                    if (!confirm(`[${sec.name}] の同時打鍵面 ${label} を削除しますか？`))
+                      return;
+                    animateRemoveElement(planeBox, 14, () => {
+                      const curIdx = sec.planes.indexOf(plane);
+                      if (curIdx > 0) sec.planes.splice(curIdx, 1);
+                      selectedCellKey = null;
+                      commitModel();
+                      renderEditorAll();
+                      message(
+                        `[${sec.name}] の同時打鍵面 ${label} を削除しました`,
+                        "dirty",
+                      );
+                    });
+                  };
+                }
+
+                if (plane.tagError) {
+                  el(
+                    planeBox,
+                    "div",
+                    { class: "kplane-error" },
+                    `${plane.tagError}（テキスト表示で修正できます）`,
+                  );
+                }
+                const rowErrors = plane.rows
+                  .map((r, ri) => (r.error ? `行${ri + 1}: ${r.error}` : null))
+                  .filter(Boolean);
+                if (rowErrors.length) {
+                  el(
+                    planeBox,
+                    "div",
+                    { class: "kplane-error" },
+                    `構文エラーがあります（${rowErrors.join(" / ")}）。テキスト表示で修正できます。`,
+                  );
+                }
+
+                const gridScroll = el(planeBox, "div", { class: "kgrid-scroll" });
+                const grid = el(gridScroll, "div", { class: "kgrid" });
+
+                const rowCount = Math.max(guide.rows.length, plane.rows.length);
+                let maxUnits = 13;
+                for (let r = 0; r < rowCount; r++) {
+                  const off = guide.offsets[r] ?? 0;
+                  const gLen = guide.rows[r]?.length ?? 0;
+                  const dLen = plane.rows[r]?.cells?.length ?? 0;
+                  maxUnits = Math.max(maxUnits, off + Math.max(gLen, dLen));
+                }
+
+                for (let r = 0; r < rowCount; r++) {
+                  const off = guide.offsets[r] ?? 0;
+                  const guideRow = guide.rows[r] || [];
+                  const dataRow = plane.rows[r];
+                  const colCount = Math.max(
+                    guideRow.length,
+                    dataRow ? dataRow.cells.length : 0,
+                  );
+                  if (colCount === 0) continue;
+
+                  const rowEl = el(grid, "div", {
+                    class: "kgrid-row",
+                    style: { paddingLeft: (off / maxUnits) * 100 + "%" },
+                  });
+
+                  for (let c = 0; c < colCount; c++) {
+                    const phys = guideRow[c] || null;
+                    const rawVal =
+                      dataRow && c < dataRow.cells.length ? dataRow.cells[c] : "";
+                    const isChordMod = Boolean(
+                      phys && plane.modifiers.includes(phys.name),
+                    );
+                    const info = classifyCellValue(rawVal);
+                    const isSelected = Boolean(
+                      selectedCellKey &&
+                        selectedCellKey.secIndex === secIndex &&
+                        selectedCellKey.planeIndex === planeIndex &&
+                        selectedCellKey.row === r &&
+                        selectedCellKey.col === c,
+                    );
+
+                    const wrap = el(rowEl, "div", {
+                      class: "kgrid-cell-wrap",
+                      style: { width: (100 / maxUnits) * 1 + "%" },
+                    });
+
+                    const keyClasses = [
+                      "kgrid-key",
+                      info.kind === "empty" && !isChordMod ? "is-empty" : "",
+                      info.kind === "suppress" ? "is-suppress" : "",
+                      isChordMod ? "is-chord-mod" : "",
+                      !phys ? "is-unmapped" : "",
+                      phys?.homing ? "is-homing" : "",
+                      isSelected ? "is-selected" : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" ");
+
+                    const physLabel = phys
+                      ? `${phys.label} (${phys.name})`
+                      : `範囲外 行${r + 1}・列${c + 1}`;
+                    const keyBtn = el(wrap, "button", {
+                      type: "button",
+                      class: keyClasses,
+                      title: `${physLabel}\n定義: ${rawVal.trim() === "" ? "（空欄 / 透過）" : rawVal}`,
+                      "aria-label": `${phys ? phys.label : `行${r + 1}列${c + 1}`}: ${rawVal || "未割当"}`,
+                    });
+
+                    el(
+                      keyBtn,
+                      "span",
+                      { class: "kgrid-phys" },
+                      phys ? phys.label : `+${c + 1}`,
+                    );
+                    if (isChordMod) {
+                      el(keyBtn, "span", { class: "kgrid-mod-pill" }, "同時");
+                    }
+
+                    const displayText =
+                      isChordMod && info.kind === "empty" ? "同時" : info.display;
+                    let valCls = "kgrid-val";
+                    if (info.kind === "assigned") {
+                      if (displayText.length >= 6) valCls += " is-len-lg";
+                      else if (displayText.length >= 3) valCls += " is-len-md";
+                    }
+                    el(keyBtn, "span", { class: valCls }, displayText);
+
+                    const kStr = cellKeyStr(secIndex, planeIndex, r, c);
+                    keyButtonMap.set(kStr, keyBtn);
+                    cellNavOrder.push({
+                      key: kStr,
+                      secIndex,
+                      planeIndex,
+                      row: r,
+                      col: c,
+                    });
+
+                    keyBtn.onclick = () =>
+                      selectCell(secIndex, planeIndex, r, c, {
+                        focusInput: true,
+                      });
+                  }
+                }
+              });
+            }
+          });
+
+          if (pendingJumpTarget) {
+            const targetId = pendingJumpTarget;
+            pendingJumpTarget = null;
+            requestAnimationFrame(() => {
+              jumpToTarget(targetId);
+              if (selectedCellKey) renderEditBar(true);
+            });
+          } else if (tableScrollTop > 0) {
+            scrollEl.scrollTop = tableScrollTop;
+          }
+        };
+
+        const renderTextEditor = () => {
+          editBarSlot.replaceChildren();
+          editorHost.replaceChildren();
+          visualScrollEl = null;
+
+          const bodyPad = el(editorHost, "div", { class: "card-body-pad" });
+          const editor = el(bodyPad, "textarea", {
+            class: "textarea textarea-table",
+            "aria-label": "キー配列・シフト面",
+            spellcheck: false,
+          });
+          activeTextarea = editor;
+          editor.value = tableDraft;
+
+          let toolbarSyncTimer = null;
+          let lastToolbarSignature = "";
+          const toolbarSignature = (src) =>
+            src
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter(
+                (t) =>
+                  (t.startsWith("[") && t.endsWith("]")) ||
+                  (t.startsWith("<") && (t.endsWith(">") || !t.includes(","))),
+              )
+              .join("\n");
+          lastToolbarSignature = toolbarSignature(tableDraft);
+          editor.oninput = () => {
+            const newline = tableNewline();
+            tableDraft = editor.value.replace(/\n/g, newline);
+            syncDirtyState();
+            clearTimeout(toolbarSyncTimer);
+            toolbarSyncTimer = setTimeout(() => {
+              const sig = toolbarSignature(tableDraft);
+              if (sig !== lastToolbarSignature) {
+                lastToolbarSignature = sig;
+                renderToolbar();
+              }
+            }, 250);
+          };
+
+          if (pendingJumpTarget) {
+            const targetId = pendingJumpTarget;
+            pendingJumpTarget = null;
+            requestAnimationFrame(() => jumpToTarget(targetId));
+          }
+        };
+
+        const renderEditorAll = () => {
+          visualModeBtn.classList.toggle("active", tableEditorMode === "visual");
+          visualModeBtn.setAttribute(
+            "aria-selected",
+            String(tableEditorMode === "visual"),
+          );
+          textModeBtn.classList.toggle("active", tableEditorMode === "text");
+          textModeBtn.setAttribute(
+            "aria-selected",
+            String(tableEditorMode === "text"),
+          );
+          renderToolbar();
+          if (tableEditorMode === "visual") {
+            renderVisualEditor();
+          } else {
+            renderTextEditor();
+          }
+        };
+
+        visualModeBtn.onclick = () => {
+          if (tableEditorMode === "visual") return;
+          tableEditorMode = "visual";
+          renderEditorAll();
+        };
+
+        textModeBtn.onclick = () => {
+          if (tableEditorMode === "text") return;
+          tableEditorMode = "text";
+          renderEditorAll();
+        };
+
+        renderEditorAll();
 
         const edFoot = el(editorCard, "div", { class: "card-footer" });
         el(

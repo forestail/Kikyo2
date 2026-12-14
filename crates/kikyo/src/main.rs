@@ -32,6 +32,11 @@ mod windows_tray;
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
+        let version = env!("CARGO_PKG_VERSION");
+        println!("Kikyo2 {}", version.strip_suffix(".0").unwrap_or(version));
+        return std::process::ExitCode::SUCCESS;
+    }
     let resident = command.as_deref() == Some(std::ffi::OsStr::new("--resident-settings"));
     if resident || command.as_deref() == Some(std::ffi::OsStr::new("--settings")) {
         let result = args

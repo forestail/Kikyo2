@@ -8,6 +8,8 @@ python scripts/package_release.py
 
 `artifacts/distribution` に現行ホスト向けの ZIP を出力する。Windows ではポータブル EXE、macOS では `Kikyo2.app` を収める。配列、キーマップ、文書も同梱する。
 
+アプリのバージョンは実行ファイルに `--version` を付けて確認できる。0.1 の Cargo パッケージバージョンは `0.1.0`。
+
 Windows では ZIP を展開し、PowerShell で `.\kikyo2.exe --help` を実行する。設定ファイルを使う場合はそのパスを引数に渡す。配列を変更する場合やログイン時起動を登録する場合は、[OS 別の操作手順](PLATFORM-INPUT.md)を参照する。
 
 macOS では `Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions` をターミナルから実行し、アクセシビリティと入力監視を許可する。設定ファイルは同じ実行ファイルの引数に渡せる。macOS の生成・起動確認と、署名・公証は残っている。
@@ -26,4 +28,4 @@ macOS では `Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions` をター�
 python scripts/package_release.py --installer --iscc 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 ```
 
-インストール先はユーザーのローカルアプリデータで、スタートメニューに常駐起動と設定の項目を作る。WebView2 が必要な場合は別途導入する。開発環境には ISCC がなかったため、インストーラーの生成とインストール試験は未確認。
+インストール先はユーザーのローカルアプリデータで、スタートメニューに常駐起動と設定の項目を作る。WebView2 が必要な場合は別途導入する。Windows x64 の 0.1 では、一時フォルダーへの試験インストール、ポータブル版との実行ファイル・配列・マップの照合、バージョン表示、アンインストールを確認した。

@@ -2,7 +2,7 @@
 [Setup]
 AppId=Kikyo2
 AppName=Kikyo2
-AppVersion=0.1.0
+AppVersion=0.1
 DefaultDirName={localappdata}\Programs\Kikyo2
 DefaultGroupName=Kikyo2
 PrivilegesRequired=lowest

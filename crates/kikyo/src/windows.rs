@@ -329,6 +329,22 @@ impl Runtime {
             // The selected definition determines the output style.
             && (self.settings.ime == LiveIme::Always || mode != Mode::Off);
         if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
+            let cause = if self.focus != focus {
+                "focus_changed"
+            } else if !self.has_layout {
+                "no_layout"
+            } else if !self.settings.enabled {
+                "conversion_paused"
+            } else if shortcut {
+                "shortcut"
+            } else if !allowed {
+                "excluded_or_target_unverified"
+            } else if mode == Mode::Off && self.settings.ime != LiveIme::Always {
+                "ime_inactive_or_unverified"
+            } else {
+                "ime_or_context_changed"
+            };
+            let discarded = self.out.len();
             self.out.clear();
             self.typing.cancel_layers();
             self.focus = focus;
@@ -337,6 +353,8 @@ impl Runtime {
                 generation: self.context.generation.wrapping_add(1),
                 enabled,
             };
+            self.typing
+                .adapter(self.now(), self.context, cause, discarded, 0);
         }
     }
 
@@ -357,6 +375,13 @@ impl Runtime {
     }
 
     fn replace(&mut self, planes: Planes) {
+        self.typing.adapter(
+            self.now(),
+            self.context,
+            "layout_replaced",
+            self.out.len(),
+            0,
+        );
         self.out.clear();
         self.has_layout = planes.active;
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
@@ -396,7 +421,16 @@ impl Runtime {
             || (event.flags & LLKHF_ALTDOWN != 0 && !alt_routed)
             || self.shortcuts_held(candidate.then_some(key));
         self.update_context(shortcut);
-        self.route_key(vk, scan, extended, up, shortcut, candidate)
+        let input = if up {
+            Input::Up(key)
+        } else if self.pressed.contains(&key) {
+            Input::Repeat(key)
+        } else {
+            Input::Down(key)
+        };
+        let captured = self.route_key(vk, scan, extended, up, shortcut, candidate);
+        self.typing.hook(self.now(), self.context, input, captured);
+        captured
     }
 
     fn route_key(
@@ -520,6 +554,13 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
             STATE.with(|slot| {
                 if let Some(state) = slot.borrow_mut().as_mut() {
                     state.batches_in_flight = state.batches_in_flight.saturating_sub(1);
+                    state.typing.adapter(
+                        state.now(),
+                        state.context,
+                        "injected_batch_seen_by_hook",
+                        1,
+                        1,
+                    );
                 }
             });
         } else if recognize_event(event) {
@@ -640,20 +681,63 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
         // SendInput enqueues events. Keep native editing keys behind the batch
         // until its last event reaches the hook, even with an empty out queue.
         batch.last_mut().unwrap().Anonymous.ki.dwExtraInfo = INJECTED_BATCH_END;
-        STATE.with(|slot| slot.borrow_mut().as_mut().unwrap().batches_in_flight += 1);
+        let trace = STATE.with(|slot| {
+            let mut state = slot.borrow_mut();
+            let state = state.as_mut().unwrap();
+            state.batches_in_flight += 1;
+            state
+                .typing
+                .delivery_ticket()
+                .map(|ticket| (ticket, state.context.generation))
+        });
         let count = unsafe {
+            if trace.is_some() {
+                SetLastError(0);
+            }
             SendInput(
                 batch.len() as u32,
                 batch.as_ptr(),
                 mem::size_of::<INPUT>() as i32,
             )
         };
+        if let Some((ticket, generation)) = trace {
+            let os_error = (count != batch.len() as u32)
+                .then(|| unsafe { GetLastError() })
+                .filter(|code| *code != 0);
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow().as_ref() {
+                    state.typing.record_delivery(
+                        &ticket,
+                        crate::diagnostic::Event::Adapter {
+                            at: state.now(),
+                            generation,
+                            status: "send_input".into(),
+                            requested: batch.len(),
+                            accepted: count as usize,
+                            os_error,
+                        },
+                    );
+                }
+            });
+        }
         if count != batch.len() as u32 {
             return Err(io::Error::other("SendInput did not accept the full batch"));
         }
+    } else {
+        record_delivery("focus_changed_before_send", batch.len(), 0);
     }
     batch.clear();
     Ok(())
+}
+
+fn record_delivery(status: &'static str, requested: usize, accepted: usize) {
+    STATE.with(|slot| {
+        if let Some(state) = slot.borrow().as_ref() {
+            state
+                .typing
+                .adapter(state.now(), state.context, status, requested, accepted);
+        }
+    });
 }
 
 fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::Result<()> {
@@ -697,7 +781,12 @@ fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::
                             send_batch(target, &mut batch)?;
                             if target == Focus::current() {
                                 let open = isize::from(stroke.key == KeySpec::ImeOn);
-                                ime_message(target.ime_window(), IMC_SETOPENSTATUS, open);
+                                let sent =
+                                    ime_message(target.ime_window(), IMC_SETOPENSTATUS, open)
+                                        .is_some();
+                                record_delivery("ime_control_message", 1, usize::from(sent));
+                            } else {
+                                record_delivery("focus_changed_before_ime_control", 1, 0);
                             }
                         }
                     }
@@ -728,7 +817,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -752,13 +841,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         other => other?,
     };
-    unsafe {
-        use windows_sys::Win32::System::Console::*;
-        let mut ids = [0; 2];
-        if GetConsoleProcessList(ids.as_mut_ptr(), 2) == 1 {
-            FreeConsole();
-        }
-    }
     run_config(config, path)
 }
 
@@ -1501,6 +1583,22 @@ mod tests {
                 before_group: 2,
                 text: "ime=always\n".to_owned(),
             }),
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_reuses_f_during_shingeta_continuous_shift() {
+        check_native_edit_with_reload(
+            "ime=always\nactive-layout=test\n[layout.test]\nprofile=shingeta\noverride.character.continuous=true\n",
+            "mori",
+            &[
+                (40, &[(0x21, false), (0x25, false)]),
+                (40, &[(0x25, true)]),
+                (40, &[(0x26, false)]),
+                (40, &[(0x26, true), (0x21, true)]),
+            ],
+            None,
         );
     }
 

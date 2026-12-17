@@ -286,20 +286,39 @@ impl Runtime {
             && !self.shortcut
             && source_allowed;
         if self.focus != focus || self.source != source || self.context.enabled != enabled {
+            let cause = if self.focus != focus {
+                "focus_changed_or_excluded"
+            } else if !self.settings.enabled {
+                "conversion_paused"
+            } else if !source_allowed {
+                "ime_inactive_or_unverified"
+            } else {
+                "ime_or_context_changed"
+            };
             self.focus = focus;
             self.source = source;
-            self.invalidate(enabled);
+            self.invalidate(enabled, cause);
         }
     }
 
-    fn invalidate(&mut self, enabled: bool) {
+    fn invalidate(&mut self, enabled: bool, cause: &'static str) {
+        let discarded = self.out.len();
         self.out.clear();
         self.typing.cancel_layers();
         self.context.generation = self.context.generation.wrapping_add(1);
         self.context.enabled = enabled;
+        self.typing
+            .adapter(self.now(), self.context, cause, discarded, 0);
     }
 
     fn replace(&mut self, planes: Planes) {
+        self.typing.adapter(
+            self.now(),
+            self.context,
+            "layout_replaced",
+            self.out.len(),
+            0,
+        );
         self.out.clear();
         self.has_layout = planes.active;
         self.context.generation = self.context.generation.wrapping_add(1);
@@ -347,7 +366,7 @@ impl Runtime {
         }
         self.shortcut = keys::visible_flags(flags, self.captured_modifiers) & SHORTCUT != 0;
         if self.shortcut && self.context.enabled {
-            self.invalidate(false);
+            self.invalidate(false, "shortcut");
         }
         false
     }
@@ -376,7 +395,7 @@ impl Runtime {
             if let Some(action) = action {
                 self.shortcut_held.insert(code);
                 self.shortcut_actions.push(action);
-                self.invalidate(false);
+                self.invalidate(false, "shortcut");
                 return true;
             }
         }
@@ -387,7 +406,14 @@ impl Runtime {
         self.shortcut = flags & SHORTCUT != 0;
         let wrong_target = self.focus.is_some_and(|(pid, _)| target != pid);
         if self.context.enabled && (self.shortcut || wrong_target) {
-            self.invalidate(false);
+            self.invalidate(
+                false,
+                if wrong_target {
+                    "wrong_event_target"
+                } else {
+                    "shortcut"
+                },
+            );
         }
         if wrong_target {
             self.invalid_before = Some(Instant::now());
@@ -439,7 +465,14 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
     // valid until the mach port is invalidated and its source removed.
     let state = unsafe { &mut *runtime.cast::<Runtime>() };
     if matches!(kind, TAP_TIMEOUT | TAP_DISABLED) {
-        state.invalidate(false);
+        state.invalidate(
+            false,
+            if kind == TAP_TIMEOUT {
+                "event_tap_timeout"
+            } else {
+                "event_tap_disabled"
+            },
+        );
         state.typing.reset_physical_state();
         state.pressed.clear();
         state.shortcut_held.clear();
@@ -462,7 +495,7 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         unsafe { CGEventSetFlags(event, visible) };
     }
     if matches!(kind, LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN) {
-        state.invalidate(false);
+        state.invalidate(false, "pointer_focus_change");
         state.invalid_before = Some(Instant::now());
         return event;
     }
@@ -472,8 +505,22 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         FLAGS_CHANGED => state.modifier_changed(code, flags, pid),
         KEY_DOWN | KEY_UP => {
             let repeat = unsafe { CGEventGetIntegerValueField(event, FIELD_REPEAT) } != 0;
-            state.management_shortcut(code, flags, kind == KEY_UP, repeat)
-                || state.keyboard(code, visible, kind == KEY_UP, repeat, pid)
+            let up = kind == KEY_UP;
+            let captured = state.management_shortcut(code, flags, up, repeat)
+                || state.keyboard(code, visible, up, repeat, pid);
+            if let Some(key) = keys::normalized(code) {
+                let input = if up {
+                    Input::Up(key)
+                } else if repeat {
+                    Input::Repeat(key)
+                } else {
+                    Input::Down(key)
+                };
+                state
+                    .typing
+                    .hook(state.now(), state.context, input, captured);
+            }
+            captured
         }
         _ => false,
     };
@@ -487,12 +534,13 @@ fn modifiers(mods: Modifiers) -> u64 {
         | (u64::from(mods.win) * COMMAND)
 }
 
-fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) {
+fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) -> usize {
+    let mut posted = 0;
     for down in [true, false] {
         unsafe {
             let Some(event) = Owned::new(CGEventCreateKeyboardEvent(ptr::null_mut(), code, down))
             else {
-                return;
+                break;
             };
             CGEventSetFlags(event.as_ptr(), flags);
             CGEventSetIntegerValueField(event.as_ptr(), FIELD_MARKER, MARKER);
@@ -501,29 +549,40 @@ fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) {
                 CGEventKeyboardSetUnicodeString(event.as_ptr(), utf16.len(), utf16.as_ptr());
             }
             CGEventPostToPid(pid, event.as_ptr());
+            posted += 1;
         }
     }
+    posted
 }
 
-fn post_output(pid: i32, output: Vec<Output>) {
+fn post_output(pid: i32, output: Vec<Output>) -> (usize, usize) {
+    let mut requested = 0;
+    let mut posted = 0;
+    const UNMAPPED: u16 = u16::MAX;
+    let mut post = |code, flags, text: &[u16]| {
+        requested += 2;
+        if code != UNMAPPED {
+            posted += post_key(pid, code, flags, text);
+        }
+    };
     for item in output {
         match item {
-            Output::Tap(code, flags) => post_key(pid, code, flags, &[]),
+            Output::Tap(code, flags) => post(code, flags, &[]),
             Output::Sequence(strokes) => {
                 for stroke in strokes {
                     let flags = modifiers(stroke.mods);
                     let code = match stroke.key {
                         KeySpec::Char(c) => {
                             if let Some((code, shift)) = keys::from_char(c) {
-                                post_key(pid, code, flags | (u64::from(shift) * SHIFT), &[]);
+                                post(code, flags | (u64::from(shift) * SHIFT), &[]);
                             } else {
-                                post_key(pid, 0, flags, c.encode_utf16(&mut [0; 2]));
+                                post(0, flags, c.encode_utf16(&mut [0; 2]));
                             }
                             continue;
                         }
                         KeySpec::DirectString(text) => {
                             for c in text.chars() {
-                                post_key(pid, 0, flags, c.encode_utf16(&mut [0; 2]));
+                                post(0, flags, c.encode_utf16(&mut [0; 2]));
                             }
                             continue;
                         }
@@ -533,12 +592,15 @@ fn post_output(pid: i32, output: Vec<Output>) {
                         KeySpec::ImeOff => Some(0x66), // JIS Eisu
                     };
                     if let Some(code) = code {
-                        post_key(pid, code, flags, &[]);
+                        post(code, flags, &[]);
+                    } else {
+                        post(UNMAPPED, flags, &[]);
                     }
                 }
             }
         }
     }
+    (requested, posted)
 }
 
 fn current_target(
@@ -602,7 +664,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable|enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable|enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -724,7 +786,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Action::Next => updates.request_next(),
                 Action::Toggle => {
                     state.settings.enabled = !state.settings.enabled;
-                    state.invalidate(false);
+                    state.invalidate(false, "conversion_toggled");
                     tray.set_enabled(state.settings.enabled);
                 }
                 Action::Settings => tray.open_settings(),
@@ -735,7 +797,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tray::Action::Exit => break,
                 tray::Action::Toggle => {
                     state.settings.enabled = !state.settings.enabled;
-                    state.invalidate(false);
+                    state.invalidate(false, "conversion_toggled");
                     tray.set_enabled(state.settings.enabled);
                 }
                 tray::Action::Select(id) => updates.request_select(id),
@@ -768,7 +830,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             let checked = current_target(&state.settings, latest.as_ref(), state.invalid_before);
             state.update(checked, source_id.clone());
             if checked == target {
-                post_output(pid, std::mem::take(&mut state.out));
+                let trace = state.typing.delivery_ticket();
+                let (requested, posted) = post_output(pid, std::mem::take(&mut state.out));
+                if let Some(ticket) = trace {
+                    state.typing.record_delivery(
+                        &ticket,
+                        crate::diagnostic::Event::Adapter {
+                            at: state.now(),
+                            generation: state.context.generation,
+                            status: "cg_event_posted_unconfirmed".into(),
+                            requested,
+                            accepted: posted,
+                            os_error: None,
+                        },
+                    );
+                }
             }
         }
         let wait = state

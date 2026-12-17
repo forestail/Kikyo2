@@ -709,6 +709,179 @@
       text-align: right;
     }
 
+    .range-number-control {
+      gap: 14px;
+      flex-wrap: nowrap;
+      align-items: center;
+    }
+
+    .range-wrap {
+      flex: 1 1 180px;
+      min-width: 140px;
+      max-width: 240px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .input-range {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 18px;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .input-range:focus-visible {
+      outline: none;
+    }
+
+    .input-range::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(
+        90deg,
+        var(--accent) 0%,
+        var(--accent) var(--range-pct, 0%),
+        var(--border) var(--range-pct, 0%),
+        var(--border) 100%
+      );
+    }
+
+    .input-range::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      margin-top: -6px;
+      background: #ffffff;
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 3px rgba(24, 28, 50, 0.22);
+      transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .input-range:hover:not(:disabled)::-webkit-slider-thumb {
+      border-color: var(--accent-hover);
+      transform: scale(1.06);
+    }
+
+    .input-range:active:not(:disabled)::-webkit-slider-thumb {
+      transform: scale(1.1);
+      box-shadow: var(--shadow-focus);
+    }
+
+    .input-range:focus-visible::-webkit-slider-thumb {
+      box-shadow: var(--shadow-focus);
+    }
+
+    .input-range:disabled {
+      cursor: not-allowed;
+    }
+
+    .input-range:disabled::-webkit-slider-runnable-track {
+      background: linear-gradient(
+        90deg,
+        #b7c0d6 0%,
+        #b7c0d6 var(--range-pct, 0%),
+        var(--border-subtle) var(--range-pct, 0%),
+        var(--border-subtle) 100%
+      );
+    }
+
+    .input-range:disabled::-webkit-slider-thumb {
+      background: var(--bg-subtle);
+      border-color: #b7c0d6;
+      box-shadow: none;
+    }
+
+    .input-range::-moz-range-track {
+      height: 6px;
+      border-radius: 999px;
+      background: linear-gradient(
+        90deg,
+        var(--accent) 0%,
+        var(--accent) var(--range-pct, 0%),
+        var(--border) var(--range-pct, 0%),
+        var(--border) 100%
+      );
+    }
+
+    .input-range::-moz-range-thumb {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #ffffff;
+      border: 2px solid var(--accent);
+      box-shadow: 0 1px 3px rgba(24, 28, 50, 0.22);
+      box-sizing: border-box;
+      transition: transform 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+    }
+
+    .input-range:disabled::-moz-range-track {
+      background: linear-gradient(
+        90deg,
+        #b7c0d6 0%,
+        #b7c0d6 var(--range-pct, 0%),
+        var(--border-subtle) var(--range-pct, 0%),
+        var(--border-subtle) 100%
+      );
+    }
+
+    .input-range:disabled::-moz-range-thumb {
+      background: var(--bg-subtle);
+      border-color: #b7c0d6;
+      box-shadow: none;
+    }
+
+    .range-scale {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      font-size: 11px;
+      line-height: 1;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      user-select: none;
+      padding: 0 1px;
+    }
+
+    .range-scale span:nth-child(1) {
+      justify-self: start;
+    }
+
+    .range-scale span:nth-child(2) {
+      justify-self: center;
+    }
+
+    .range-scale span:nth-child(3) {
+      justify-self: end;
+    }
+
+    .range-number-box {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+
+    .range-number-input {
+      width: 84px;
+    }
+
+    .input-unit {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      user-select: none;
+    }
+
+    .range-number-input:disabled + .input-unit {
+      color: var(--text-muted);
+    }
+
     .textarea {
       width: 100%;
       font-family: var(--font-mono);
@@ -2611,6 +2784,9 @@
       footer {
         padding: 10px 16px;
       }
+      .range-number-control {
+        flex-wrap: wrap;
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {
@@ -2649,7 +2825,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
           </svg>
-          <span>シフト・反復</span>
+          <span>連続シフト・反復</span>
         </button>
       </div>
     </div>
@@ -2773,6 +2949,8 @@
     let specialKeysOpen = false;
     let aboutInfo = null;
 
+    const diagnosticNotes = { expected: "", actual: "", reproduction: "" };
+    let diagnosticRefresh;
     const send = (op) => window.ipc.postMessage(JSON.stringify({ op, text }));
     const openExternalUrl = (url) =>
       window.ipc.postMessage(JSON.stringify({ op: "open-url", url }));
@@ -2972,8 +3150,18 @@
       if ("openedUrl" in r) {
         return;
       }
+      if ("diagnosticSaved" in r) {
+        if (r.diagnosticSaved) message("診断レポートを保存しました: " + r.diagnosticSaved, "success");
+        return;
+      }
       if ("statistics" in r) {
         statistics = r;
+        clearTimeout(diagnosticRefresh);
+        if (r.diagnosticPending && page === "statistics") {
+          diagnosticRefresh = setTimeout(() => {
+            if (page === "statistics") send("statistics-read");
+          }, r.tracing && r.diagnosticRecording ? r.diagnosticRemainingMs + 250 : 500);
+        }
         if (r.export) message("書き出し先: " + r.export, "success");
         if (page === "statistics") draw();
         return;
@@ -3097,7 +3285,7 @@
     function selectField(parent, title, options, value, onChange, hint) {
       const { row, meta, control } = settingRow(parent, title, hint);
       const select = el(control, "select", { class: "select", "aria-label": title });
-      for (const [v, name] of Object.entries(options)) {
+      for (const [v, name] of Array.isArray(options) ? options : Object.entries(options)) {
         select.add(new Option(name, v));
       }
       select.value = value;
@@ -3119,6 +3307,91 @@
         message("未保存の変更があります（保存時に検証します）", "dirty");
       };
       return { row, meta, control, input };
+    }
+
+    function clampRangeValue(value, min, max) {
+      const parsed = Number(value);
+      if (String(value).trim() === "" || !Number.isFinite(parsed)) return null;
+      return Math.min(max, Math.max(min, Math.round(parsed)));
+    }
+
+    function rangeNumberField(
+      parent,
+      title,
+      value,
+      onChange,
+      { min = 0, max = 100, step = 1, unit = "%", hint = "" } = {},
+    ) {
+      const { row, meta, control } = settingRow(parent, title, hint);
+      control.classList.add("grow", "range-number-control");
+
+      const rangeWrap = el(control, "div", { class: "range-wrap" });
+      const initialClamped = clampRangeValue(value, min, max);
+      const initialSlider = initialClamped ?? min;
+
+      const range = el(rangeWrap, "input", {
+        type: "range",
+        class: "input-range",
+        min: String(min),
+        max: String(max),
+        step: String(step),
+        "aria-label": `${title}（スライダー）`,
+      });
+      range.value = String(initialSlider);
+
+      const updateTrack = (num) => {
+        const ratio = max > min ? ((num - min) * 100) / (max - min) : 0;
+        range.style.setProperty("--range-pct", `${ratio}%`);
+      };
+      updateTrack(initialSlider);
+
+      const scale = el(rangeWrap, "div", {
+        class: "range-scale",
+        "aria-hidden": "true",
+      });
+      el(scale, "span", {}, `${min}${unit}`);
+      el(scale, "span", {}, `${Math.round((min + max) / 2)}${unit}`);
+      el(scale, "span", {}, `${max}${unit}`);
+
+      const numWrap = el(control, "div", { class: "range-number-box" });
+      const input = el(numWrap, "input", {
+        type: "number",
+        class: "input input-number range-number-input",
+        min: String(min),
+        max: String(max),
+        step: String(step),
+        "aria-label": title,
+      });
+      input.value = value;
+      if (unit) {
+        el(numWrap, "span", { class: "input-unit", "aria-hidden": "true" }, unit);
+      }
+
+      const markDirty = () => {
+        $("#save").disabled = false;
+        message("未保存の変更があります（保存時に検証します）", "dirty");
+      };
+
+      range.oninput = () => {
+        const next = range.value;
+        input.value = next;
+        updateTrack(Number(next));
+        onChange(next);
+        markDirty();
+      };
+
+      input.oninput = () => {
+        const next = input.value;
+        const clamped = clampRangeValue(next, min, max);
+        if (clamped !== null) {
+          range.value = String(clamped);
+          updateTrack(clamped);
+        }
+        onChange(next);
+        markDirty();
+      };
+
+      return { row, meta, control, range, input };
     }
 
     function pageFrame(title, desc, badgeText, wide = false) {
@@ -5490,16 +5763,30 @@
 
       for (const [key, [title]] of Object.entries(params[mode])) {
         const setting = "timing." + key;
-        const { input } = inputField(
-          body,
-          title,
-          "number",
-          timingValues(mode)[setting],
-          (value) =>
-            setGroup("timing", { ...timingValues(mode), [setting]: value }),
-        );
-        input.disabled = !custom;
-        input.min = key === "min_overlap_ms" ? 1 : 0;
+        const currentValue = timingValues(mode)[setting];
+        const updateSetting = (value) =>
+          setGroup("timing", { ...timingValues(mode), [setting]: value });
+        if (key.endsWith("_percent")) {
+          const { input, range } = rangeNumberField(
+            body,
+            title,
+            currentValue,
+            updateSetting,
+            { min: 0, max: 100, step: 1, unit: "%" },
+          );
+          input.disabled = !custom;
+          range.disabled = !custom;
+        } else {
+          const { input } = inputField(
+            body,
+            title,
+            "number",
+            currentValue,
+            updateSetting,
+          );
+          input.disabled = !custom;
+          input.min = key === "min_overlap_ms" ? 1 : 0;
+        }
       }
 
       if (custom) {
@@ -5512,8 +5799,8 @@
     /* ==================== PAGE: SHIFT & REPEAT ==================== */
     function drawShiftPage(id, ids) {
       const { inner } = pageFrame(
-        "シフト・反復",
-        "文字キーの連続シフト・キーリピートと、親指シフト各枠の動作を調整します。",
+        "連続シフト・反復",
+        "文字キーと親指キーの連続シフトを、配列ごとに設定できます。",
         labelFor(id, ids),
       );
       if (!report?.definition || report.definitionError) {
@@ -5606,6 +5893,24 @@
 
       el(inner, "div", { class: "section-heading" }, "親指シフト");
       const grid = el(inner, "div", { class: "thumb-grid" });
+      const thumbModes = {
+        held: "連続シフトあり（保持）",
+        chord: "連続シフトなし（同時打鍵）",
+        prefix: "前置シフト",
+      };
+      const thumbKeyLabels = new Map([
+        ["none", "無効"],
+        ["henkan", "変換"],
+        ["muhenkan", "無変換"],
+        ["extended1", "拡張1"],
+        ["extended2", "拡張2"],
+        ["extended3", "拡張3"],
+        ["extended4", "拡張4"],
+      ]);
+      const thumbKeyLabel = (key) => thumbKeyLabels.get(key) ?? key;
+      const thumbKeyOptions = ["none", ...report.definition.keys].map(
+        (key) => [key, thumbKeyLabel(key)],
+      );
 
       for (const [slot, title] of Object.entries({
         left: "左親指",
@@ -5614,22 +5919,28 @@
         ext2: "拡張親指 2",
       })) {
         const card = el(grid, "section", { class: "card" });
+        const head = el(card, "div", { class: "card-header" });
+        const titleEl = el(head, "h2", { class: "card-title" }, title);
+        const body = el(card, "div", { class: "card-body" });
+        if (!report.thumbPlanes.includes(slot)) {
+          makeBadge(titleEl, "無効", "");
+          el(body, "p", { class: "setting-hint" }, "対応する親指シフト面が定義されていません。");
+          continue;
+        }
+
         const prefix = "thumb." + slot;
         const entry = report.thumb[slot];
         const value = entry.value;
         const override = get("override." + prefix + ".key", id);
         const custom = usesIndividual(prefix + ".key", id);
 
-        const head = el(card, "div", { class: "card-header" });
-        const titleEl = el(head, "h2", { class: "card-title" }, title);
         makeBadge(
           titleEl,
-          value.key === "none" ? "無効" : value.key,
+          thumbKeyLabel(value.key),
           value.key === "none" ? "" : "accent",
         );
         makeBadge(head, sourceLabel(entry), sourceVariant(entry));
 
-        const body = el(card, "div", { class: "card-body" });
         followField(
           body,
           "適用元",
@@ -5637,8 +5948,6 @@
           (choice) => setGroup(prefix, choice ? thumbValues(slot, value) : {}),
           prefix + ".key",
         );
-
-        if (!custom) continue;
 
         const draft = {
           key: override || value.key,
@@ -5651,31 +5960,33 @@
         };
         const update = (values) =>
           setGroup(prefix, thumbValues(slot, { ...draft, ...values }));
-        const keyNames = ["none", ...report.definition.keys];
 
-        selectField(
-          body,
-          "親指キー",
-          Object.fromEntries(
-            keyNames.map((k) => [k, k === "none" ? "無効" : k]),
-          ),
-          draft.key,
-          (key) => update({ key }),
-        );
-
-        if (draft.key !== "none") {
+        if (custom) {
           selectField(
             body,
-            "動作モード",
-            { held: "保持", chord: "同時打鍵", prefix: "前置" },
-            draft.mode,
-            (mode) => update({ mode, tap: "none", repeat: "false" }),
+            "親指キー",
+            thumbKeyOptions,
+            draft.key,
+            (key) => update({ key }),
           );
-          if (draft.mode !== "prefix") {
+        }
+
+        if (draft.key !== "none") {
+          const { select } = selectField(
+            body,
+            "親指シフトの動作",
+            thumbModes,
+            draft.mode,
+            (mode) =>
+              update(mode === "prefix" ? { mode, tap: "none", repeat: "false" } : { mode }),
+            "保持では、親指キーを押したまま次の文字にもシフトがかかります。",
+          );
+          select.disabled = !custom;
+          if (custom && draft.mode !== "prefix") {
             selectField(
               body,
               "単打の出力",
-              { none: "無出力", native: "割当キー", space: "Space" },
+              { none: "無出力", native: "割当キー", space: "スペースキー" },
               draft.tap,
               (tap) =>
                 update({
@@ -5695,6 +6006,7 @@
           }
         }
 
+        if (!custom) continue;
         definitionFooter(
           card,
           () => writeOptions(definitionOptions(prefix, thumbValues(slot, draft))),
@@ -5795,7 +6107,6 @@
       );
 
       const scBody = el(scCard, "div", { class: "card-body" });
-      const example = windows ? "Ctrl+Alt+K" : "Control+Option+K";
       for (const [key, label] of [
         ["shortcut-settings", "設定を開く"],
         ["shortcut-toggle", "変換を一時停止・再開"],
@@ -5804,7 +6115,7 @@
         const value = get(key);
         const normalized =
           value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value;
-        const row = settingRow(scBody, label, "入力例: " + example);
+        const row = settingRow(scBody, label);
         const input = el(row.control, "input", {
           type: "text",
           class: "input shortcut-input",
@@ -6505,16 +6816,18 @@
     function aggregateStatistics(records, filterKey) {
       if (filterKey !== "__all__") return records[filterKey];
       const merged = {
-        physical: 0,
-        output: 0,
+        efficiency: null,
         keys: {},
         legacy_keys: {},
         start_date: null,
         last_updated_date: null,
       };
       for (const rec of Object.values(records)) {
-        merged.physical += rec.physical || 0;
-        merged.output += rec.output || 0;
+        if (rec.efficiency) {
+          merged.efficiency ??= { physical: 0, output: 0 };
+          merged.efficiency.physical += rec.efficiency.physical;
+          merged.efficiency.output += rec.efficiency.output;
+        }
         for (const [k, c] of Object.entries(rec.keys || {})) {
           merged.keys[k] = (merged.keys[k] || 0) + c;
         }
@@ -6621,21 +6934,21 @@
       // 2. KPI + Keyboard Heatmap
       if (layouts.length) {
         const record = aggregateStatistics(statistics.statistics, statisticsLayout);
-        const physical = record.physical || 0;
-        const output = record.output || 0;
+        const physical = record.efficiency?.physical ?? null;
+        const output = record.efficiency?.output ?? null;
         const ratio = physical > 0 ? output / physical : null;
 
         const kpiGrid = el(inner, "div", { class: "kpi-grid" });
 
         const kpi1 = el(kpiGrid, "div", { class: "kpi-card" });
         el(kpi1, "div", { class: "kpi-label" }, "物理キー押下");
-        el(kpi1, "div", { class: "kpi-value" }, physical.toLocaleString());
-        el(kpi1, "div", { class: "kpi-sub" }, "変換有効時の物理キー入力回数");
+        el(kpi1, "div", { class: "kpi-value" }, physical?.toLocaleString() ?? "—");
+        el(kpi1, "div", { class: "kpi-sub" }, "変換有効時の文字・数字キーの押下回数");
 
         const kpi2 = el(kpiGrid, "div", { class: "kpi-card" });
         el(kpi2, "div", { class: "kpi-label" }, "出力予定キー");
-        el(kpi2, "div", { class: "kpi-value" }, output.toLocaleString());
-        el(kpi2, "div", { class: "kpi-sub" }, "配列変換により生成された出力数");
+        el(kpi2, "div", { class: "kpi-value" }, output?.toLocaleString() ?? "—");
+        el(kpi2, "div", { class: "kpi-sub" }, "配列変換により生成された文字・数字の出力数");
 
         const kpi3 = el(kpiGrid, "div", { class: "kpi-card highlight" });
         el(kpi3, "div", { class: "kpi-label" }, "効率化率（出力 / 押下）");
@@ -6651,7 +6964,9 @@
           { class: "kpi-sub" },
           ratio != null
             ? `1打鍵あたり平均 ${ratio.toFixed(2)} キー出力`
-            : "打鍵データがありません",
+            : physical === null
+              ? "この版での集計データがありません"
+              : "文字・数字キーの押下データがありません",
         );
 
         // Keyboard Heatmap Card
@@ -6883,7 +7198,7 @@
       const traceHead = el(traceCard, "div", { class: "card-header" });
       const traceHeadText = el(traceHead, "div", { class: "card-header-text" });
       const traceTitle = el(traceHeadText, "h2", { class: "card-title" }, "打鍵診断");
-      if (statistics.tracing) {
+      if (statistics.tracing && statistics.diagnosticRecording) {
         const live = makeBadge(traceTitle, "記録中", "danger");
         const dot = document.createElement("span");
         dot.className = "badge-dot";
@@ -6893,7 +7208,13 @@
         traceHeadText,
         "p",
         { class: "card-subtitle" },
-        "開始後 60 秒間の物理キーと判定時刻を、最新 512 イベントまで表示します。",
+        statistics.tracing
+          ? statistics.diagnosticRecording
+            ? "記録中です。問題を再現したら診断を停止してください。"
+            : "記録開始を待っています。記録中になってから試し打ちしてください。"
+          : statistics.diagnosticPending
+            ? "記録を確定しています。"
+            : "最大60秒記録します。打鍵から入力内容を推測できるため、再現用の文章だけを入力してください。",
       );
 
       const traceControls = el(traceHead, "div", { class: "setting-control" });
@@ -6908,17 +7229,20 @@
         traceControls,
         "button",
         {
+          disabled: !statistics.tracing && statistics.diagnosticPending,
           class: statistics.tracing
             ? "btn btn-sm btn-danger"
             : "btn btn-sm btn-primary",
         },
         statistics.tracing ? "診断を停止" : "60秒間記録する",
-      ).onclick = () =>
-        send(
-          statistics.tracing
-            ? "statistics-trace-stop"
-            : "statistics-trace-start",
-        );
+      ).onclick = () => {
+        if (statistics.tracing) {
+          send("statistics-trace-stop");
+        } else {
+          for (const key of Object.keys(diagnosticNotes)) diagnosticNotes[key] = "";
+          send("statistics-trace-start");
+        }
+      };
 
       const traceBody = el(traceCard, "div", { class: "card-body-pad" });
       const log = el(traceBody, "textarea", {
@@ -6953,6 +7277,26 @@
                 : ""),
           )
           .join("\n");
+      }
+
+      if (statistics.diagnosticReady) {
+        el(traceBody, "p", { class: "hint-note" },
+          "保存するJSONには打鍵、予定出力、実際に使った配列表と判定設定、OS側の処理結果が含まれます。ログと追記内容を確認してから共有してください。");
+        for (const [key, caption] of [
+          ["expected", "期待した結果（任意）"],
+          ["actual", "実際の結果（任意）"],
+          ["reproduction", "再現手順（任意）"],
+        ]) {
+          const label = el(traceBody, "label");
+          el(label, "span", {}, caption);
+          const field = el(label, "textarea", { class: "textarea", rows: 2, maxlength: 4000 });
+          field.value = diagnosticNotes[key];
+          field.oninput = () => { diagnosticNotes[key] = field.value; };
+        }
+        el(traceControls, "button", { class: "btn btn-sm btn-primary" }, "診断レポートを保存")
+          .onclick = () => window.ipc.postMessage(JSON.stringify({ op: "diagnostic-save", notes: diagnosticNotes }));
+      } else if (statistics.diagnosticFinished) {
+        el(traceBody, "p", { class: "hint-note" }, "記録を保存できませんでした。Kikyo2 の常駐を確認して、もう一度記録してください。");
       }
 
       candidates.onchange = () => {

@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use kikyo_core::legacy::{Cell, KeySpec, KeyStroke, Modifiers, ThumbMode};
 use kikyo_core::{Context, Engine, Input, Key, Layout, Time, Timing};
 
+use crate::diagnostic::Event;
 use crate::profile::{Planes, Thumb};
+use std::sync::Arc;
 
 struct HeldThumb {
     slot: usize,
@@ -16,6 +18,10 @@ struct HeldThumb {
 pub(crate) struct Typing {
     name: std::sync::Arc<str>,
     recorder: Option<crate::telemetry::Recorder>,
+    diagnostic_planes: Arc<Planes>,
+    diagnostic_session: u64,
+    diagnostic_started: bool,
+    diagnostic_skipped: u64,
     commits: Option<Vec<crate::telemetry::Commit>>,
     engine: Engine<Cell>,
     timing: Timing,
@@ -36,6 +42,10 @@ impl Typing {
     pub fn new(planes: Planes, context: Context) -> Self {
         let pinky_shifts = planes.pinky_shifts.iter().map(|thumb| thumb.key).collect();
         Self {
+            diagnostic_planes: Arc::new(planes.clone()),
+            diagnostic_session: 0,
+            diagnostic_started: false,
+            diagnostic_skipped: 0,
             name: planes.name,
             recorder: None,
             commits: None,
@@ -64,6 +74,10 @@ impl Typing {
     }
 
     pub fn replace(&mut self, planes: Planes) {
+        self.diagnostic_planes = Arc::new(planes.clone());
+        self.record_change(|| Event::Replace {
+            planes: self.diagnostic_planes.clone(),
+        });
         self.name = planes.name;
         self.ime_keys = planes.ime_keys;
         self.clear_prefix();
@@ -93,6 +107,11 @@ impl Typing {
     }
 
     pub fn cancel_layers(&mut self) {
+        self.record_change(|| Event::CancelLayers);
+        self.clear_layers();
+    }
+
+    fn clear_layers(&mut self) {
         self.clear_prefix();
         if let Some(last) = self.held.last() {
             self.switch(Some(last.slot), None);
@@ -107,11 +126,82 @@ impl Typing {
         }
     }
 
-    #[cfg(target_os = "macos")]
     pub fn reset_physical_state(&mut self) {
-        self.cancel_layers();
+        self.record_change(|| Event::ResetPhysicalState);
+        self.clear_layers();
         self.engine.reset_physical_state();
         self.captured.clear();
+    }
+
+    fn record_change(&self, event: impl FnOnce() -> Event) {
+        if let Some(recorder) = &self.recorder
+            && let Some(ticket) = recorder.trace_ticket()
+        {
+            recorder.report(&ticket, event());
+        }
+    }
+
+    pub fn adapter(
+        &self,
+        at: Time,
+        context: Context,
+        status: &'static str,
+        requested: usize,
+        accepted: usize,
+    ) {
+        self.record_change(|| Event::Adapter {
+            at,
+            generation: context.generation,
+            status: status.into(),
+            requested,
+            accepted,
+            os_error: None,
+        });
+    }
+
+    pub fn delivery_ticket(&self) -> Option<crate::telemetry::TraceTicket> {
+        self.recorder.as_ref()?.trace_ticket()
+    }
+
+    pub fn record_delivery(&self, ticket: &crate::telemetry::TraceTicket, event: Event) {
+        if let Some(recorder) = &self.recorder {
+            recorder.report(ticket, event);
+        }
+    }
+
+    pub fn hook(&self, at: Time, context: Context, input: Input, captured: bool) {
+        self.record_change(|| Event::Hook {
+            at,
+            context,
+            input,
+            captured,
+        });
+    }
+
+    pub fn replay_step(
+        &mut self,
+        at: Time,
+        context: Context,
+        input: Input,
+        ime_keys_enabled: bool,
+    ) -> (
+        bool,
+        Vec<KeyStroke>,
+        Vec<crate::telemetry::Commit>,
+        kikyo_core::Diagnostics,
+    ) {
+        let mut strokes = Vec::new();
+        self.commits = Some(Vec::new());
+        self.engine.start_diagnostics();
+        let captured = self.process(at, context, input, ime_keys_enabled, |output| {
+            strokes.extend_from_slice(output);
+        });
+        (
+            captured,
+            strokes,
+            self.commits.take().unwrap_or_default(),
+            self.engine.finish_diagnostics(),
+        )
     }
 
     pub fn suppress_unassigned_repeat(&self, input: Input, context: Context) -> bool {
@@ -142,12 +232,50 @@ impl Typing {
         if flags == 0 {
             return self.process(at, context, input, ime_keys_enabled, output);
         }
-        if flags & crate::telemetry::TRACE != 0 {
+        let ticket = self
+            .recorder
+            .as_ref()
+            .and_then(|recorder| recorder.trace_ticket());
+        if flags & crate::telemetry::TRACE != 0 || ticket.is_some() {
             self.commits = Some(Vec::new());
             self.engine.start_diagnostics();
         }
+        if let Some(ticket) = &ticket {
+            if self.diagnostic_session != ticket.session {
+                self.diagnostic_session = ticket.session;
+                self.diagnostic_started = false;
+                self.diagnostic_skipped = 0;
+            }
+            if !self.diagnostic_started {
+                if self.engine.is_idle()
+                    && self.captured.is_empty()
+                    && self.held.is_empty()
+                    && self.prefix_down.is_none()
+                    && self.prefix_table.is_none()
+                {
+                    self.recorder.as_ref().unwrap().report(
+                        ticket,
+                        Event::Start {
+                            planes: self.diagnostic_planes.clone(),
+                            skipped_steps: self.diagnostic_skipped,
+                        },
+                    );
+                    self.diagnostic_started = true;
+                } else if input != Input::Clock {
+                    self.diagnostic_skipped += 1;
+                }
+            }
+        }
+        let record_step = ticket.is_some()
+            && self.diagnostic_started
+            && (input != Input::Clock || !self.engine.is_idle());
+        let mut planned = Vec::new();
         let mut count = 0;
+        let mut efficiency_count = 0;
         let captured = self.process(at, context, input, ime_keys_enabled, |strokes| {
+            if record_step {
+                planned.extend_from_slice(strokes);
+            }
             count += strokes
                 .iter()
                 .map(|stroke| match &stroke.key {
@@ -155,17 +283,40 @@ impl Typing {
                     _ => 1,
                 })
                 .sum::<usize>();
+            if flags & crate::telemetry::STATS != 0 {
+                efficiency_count += strokes
+                    .iter()
+                    .map(|stroke| crate::telemetry::efficiency_output(&stroke.key))
+                    .sum::<usize>();
+            }
             output(strokes);
         });
         if let Some(recorder) = &self.recorder {
             let commits = self.commits.take().unwrap_or_default();
             let diagnostics = self.engine.finish_diagnostics();
+            if let Some(ticket) = &ticket
+                && record_step
+            {
+                recorder.report(
+                    ticket,
+                    Event::Step {
+                        at,
+                        context,
+                        input,
+                        ime_keys_enabled,
+                        captured,
+                        strokes: planned,
+                        commits: commits.clone(),
+                        candidates: diagnostics.clone(),
+                    },
+                );
+            }
             recorder.record(
                 &self.name,
                 at,
                 input,
                 context,
-                (captured, count, commits, diagnostics),
+                (captured, count, efficiency_count, commits, diagnostics),
                 flags,
             );
         }

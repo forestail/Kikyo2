@@ -108,6 +108,59 @@ fn plain(cell: Cell) -> String {
 }
 
 #[test]
+fn shingeta_reuses_a_held_character_key_from_the_matrix_cell() {
+    let map = new_jis_106();
+    let doc = Document::load(root().join("layout/新下駄配列.kky"), &map).unwrap();
+    let [f, k, l] = ["f", "k", "l"].map(|name| map.key_named(name).unwrap());
+    for (continuous, middle, expected) in [
+        (
+            false,
+            [(30_000, Input::Up(k)), (50_000, Input::Down(l))],
+            "moshi",
+        ),
+        (
+            true,
+            [(30_000, Input::Up(k)), (50_000, Input::Down(l))],
+            "mori",
+        ),
+        (
+            true,
+            [(25_000, Input::Down(l)), (30_000, Input::Up(k))],
+            "mori",
+        ),
+    ] {
+        let layout = doc.compile(ROMAJI, &map, continuous).unwrap().layout;
+        let mut engine = Engine::new(
+            layout,
+            Timing::Overlap {
+                minimum_percent: 35,
+            },
+            ACTIVE,
+        );
+        let mut actual = String::new();
+        for (at, input) in [
+            (0, Input::Down(f)),
+            (8_000, Input::Down(k)),
+            middle[0],
+            middle[1],
+            (70_000, Input::Up(l)),
+            (80_000, Input::Up(f)),
+        ] {
+            for decision in engine.step(at, ACTIVE, input).unwrap().decisions {
+                actual += &plain(
+                    engine
+                        .layout()
+                        .definition(decision.definition)
+                        .action
+                        .clone(),
+                );
+            }
+        }
+        assert_eq!(actual, expected, "continuous={continuous}, {middle:?}");
+    }
+}
+
+#[test]
 fn actual_shingeta_cells_produce_romaji_and_kana_sequences() {
     assert_eq!(
         plain(output("新下駄配列.kky", ROMAJI, &["a", "o"])),

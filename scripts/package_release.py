@@ -48,6 +48,7 @@ def main():
     if args.installer and not iscc:
         parser.error("Inno Setup 6 ISCC.exe was not found; pass its absolute path with --iscc")
     executable = "kikyo2.exe" if windows else "kikyo2"
+    version = package_version()
     output = ROOT / "artifacts" / "distribution"
     output.mkdir(parents=True, exist_ok=True)
 
@@ -72,7 +73,6 @@ def main():
             resources = contents / "Resources"
             resources.mkdir()
             (resources / "Kikyo2.icns").write_bytes(mac_icon())
-            version = package_version()
             with (contents / "Info.plist").open("wb") as plist:
                 plistlib.dump({
                     "CFBundleExecutable": executable,
@@ -93,7 +93,7 @@ def main():
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / asset, destination)
         shutil.copytree(ROOT / "doc", stage / "doc")
-        name = f"Kikyo2-{system.lower()}-{platform.machine().lower()}"
+        name = f"Kikyo2-v{version}-{system.lower()}-{platform.machine().lower()}"
         archive = shutil.make_archive(str(work / name), "zip", work, stage.name)
         destination = output / f"{name}.zip"
         Path(archive).replace(destination)

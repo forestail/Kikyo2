@@ -353,7 +353,7 @@ mod tests {
     #[test]
     fn metadata_matches_package_version_and_mit_license() {
         let data = info();
-        assert_eq!(data["version"], "0.1.1");
+        assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(data["author"], "forestail");
         assert_eq!(data["license"], "MIT");
         assert_eq!(data["repository"], "https://github.com/forestail/Kikyo2");

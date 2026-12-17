@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use crate::{CandidateRejection, Press, PressId, State, Time};
 
 /// Ratio thresholds are integer percentages. Fixed timing uses microseconds.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Timing {
     Overlap { minimum_percent: u8 },
     Lead { maximum_percent: u8 },

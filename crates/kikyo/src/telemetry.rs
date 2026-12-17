@@ -3,7 +3,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicU8, AtomicU64,
+    Ordering::{Relaxed, SeqCst},
+};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -12,7 +15,9 @@ use kikyo_core::{CandidateRejection, CandidateStatus, Context, Diagnostics, Inpu
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const STATS: u8 = 1;
+use crate::diagnostic::{Event, Report};
+
+pub(crate) const STATS: u8 = 1;
 pub(crate) const TRACE: u8 = 2;
 const TRACE_LIMIT: usize = 512;
 
@@ -22,6 +27,7 @@ struct Controls {
     enabled: bool,
     clear: u64,
     trace_until: u64,
+    trace_id: u64,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -36,13 +42,42 @@ struct Statistics {
 struct Counts {
     physical: u64,
     output: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    efficiency: Option<EfficiencyCounts>,
     keys: BTreeMap<u16, u64>,
     legacy_keys: BTreeMap<String, u64>,
     start_date: Option<String>,
     last_updated_date: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Default, Deserialize, Serialize)]
+struct EfficiencyCounts {
+    physical: u64,
+    output: u64,
+}
+
+fn is_letter_or_digit_key(key: u16) -> bool {
+    matches!(key, 0x02..=0x0b | 0x10..=0x19 | 0x1e..=0x26 | 0x2c..=0x32
+        | 0x47..=0x49 | 0x4b..=0x4d | 0x4f..=0x52)
+}
+
+pub(crate) fn efficiency_output(key: &kikyo_core::legacy::KeySpec) -> usize {
+    use kikyo_core::legacy::KeySpec;
+    let is_letter_or_digit = |c: char| c.is_alphabetic() || c.is_numeric();
+    match key {
+        KeySpec::Char(c) => usize::from(is_letter_or_digit(*c)),
+        KeySpec::DirectString(text) => text.chars().filter(|&c| is_letter_or_digit(c)).count(),
+        KeySpec::Scancode(scan, extended) => {
+            usize::from(!extended && is_letter_or_digit_key(*scan))
+        }
+        KeySpec::VirtualKey(vk) => {
+            usize::from(matches!(vk, 0x30..=0x39 | 0x41..=0x5a | 0x60..=0x69))
+        }
+        KeySpec::ImeOn | KeySpec::ImeOff => 0,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Commit {
     pub at: Time,
     pub keys: Vec<u16>,
@@ -56,14 +91,42 @@ struct Sample {
     context: Context,
     captured: bool,
     output: usize,
+    efficiency_output: usize,
     flags: u8,
     commits: Vec<Commit>,
     diagnostics: Diagnostics,
     clear: u64,
 }
 
+enum Message {
+    Sample(Sample),
+    Report(u64, Event),
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ReportStatus {
+    session: u64,
+    recording: bool,
+    ready: bool,
+}
+
+pub(crate) struct TraceTicket {
+    pub session: u64,
+    in_flight: Arc<AtomicU64>,
+}
+
+impl Drop for TraceTicket {
+    fn drop(&mut self) {
+        self.in_flight.fetch_sub(1, SeqCst);
+    }
+}
+
 pub(crate) struct Recorder {
-    sender: Option<SyncSender<Sample>>,
+    sender: Option<SyncSender<Message>>,
+    report_session: Arc<AtomicU64>,
+    report_in_flight: Arc<AtomicU64>,
+    report_dropped: Arc<AtomicU64>,
     flags: Arc<AtomicU8>,
     dropped: Arc<AtomicU64>,
     clear: Arc<AtomicU64>,
@@ -73,24 +136,35 @@ pub(crate) struct Recorder {
 impl Recorder {
     pub fn start(config: &Path) -> io::Result<Self> {
         let config = config.canonicalize()?;
-        let (sender, receiver) = mpsc::sync_channel::<Sample>(4096);
+        let (sender, receiver) = mpsc::sync_channel::<Message>(4096);
         let flags = Arc::new(AtomicU8::new(0));
         let dropped = Arc::new(AtomicU64::new(0));
         let worker_flags = flags.clone();
         let worker_dropped = dropped.clone();
         let stats_path = companion(&config, "statistics.json");
         let control_path = companion(&config, "statistics-control.json");
+        let report_session = Arc::new(AtomicU64::new(0));
+        let report_in_flight = Arc::new(AtomicU64::new(0));
+        let report_dropped = Arc::new(AtomicU64::new(0));
+        let worker_session = report_session.clone();
+        let worker_in_flight = report_in_flight.clone();
+        let worker_report_dropped = report_dropped.clone();
+        let report_path = companion(&config, "diagnostic.json");
+        let status_path = companion(&config, "diagnostic-status.json");
         let trace_path = companion(&config, "keystrokes.json");
         let mut stats: Statistics = read(&stats_path)?;
         let mut controls: Controls = read(&control_path)?;
         let clear = Arc::new(AtomicU64::new(controls.clear));
         let worker_clear = clear.clone();
-        let mut ignore_trace_until = controls.trace_until;
+        let ignore_trace_id = controls.trace_id;
         flags.store(u8::from(controls.enabled) * STATS, Relaxed);
         let worker = thread::Builder::new()
             .name("kikyo-statistics".into())
             .spawn(move || {
                 let _ = fs::remove_file(&trace_path);
+                let mut status = ReportStatus::default();
+                let mut report: Option<Report> = None;
+                let mut report_stopping = false;
                 let mut dirty = false;
                 let mut trace = VecDeque::with_capacity(TRACE_LIMIT);
                 let mut trace_dirty = false;
@@ -107,15 +181,34 @@ impl Recorder {
                             worker_clear.store(controls.clear, Relaxed);
                             dirty = true;
                         }
-                        if controls.trace_until != ignore_trace_until {
-                            ignore_trace_until = 0;
-                        }
-                        let tracing = controls.trace_until != ignore_trace_until
+                        let requested = controls.trace_id != ignore_trace_id
                             && controls.trace_until > seconds();
+                        if let Some(current) = &report
+                            && (!requested || current.session != controls.trace_id)
+                        {
+                            worker_session.store(0, SeqCst);
+                            report_stopping = true;
+                        }
+                        let new_session = report.is_none()
+                            && status.session != controls.trace_id
+                            && controls.trace_id != ignore_trace_id;
+                        if new_session {
+                            status = ReportStatus { session: controls.trace_id, recording: requested, ready: false };
+                            if requested {
+                                let _ = fs::remove_file(&report_path);
+                                report = Some(Report::new(controls.trace_id));
+                                worker_report_dropped.store(0, Relaxed);
+                                worker_session.store(controls.trace_id, SeqCst);
+                            }
+                        }
+                        let tracing = worker_session.load(SeqCst) != 0;
                         let previous = worker_flags.swap(
                             (u8::from(controls.enabled) * STATS) | (u8::from(tracing) * TRACE),
                             Relaxed,
                         );
+                        if new_session {
+                            flush(&status_path, &status);
+                        }
                         if tracing && previous & TRACE == 0 {
                             trace.clear();
                             trace_dirty = true;
@@ -129,20 +222,8 @@ impl Recorder {
                         next = Instant::now() + Duration::from_millis(500);
                     }
                     match receiver.recv_timeout(next.saturating_duration_since(Instant::now())) {
-                        Ok(sample) => {
-                            if sample.flags & STATS != 0
-                                && controls.enabled
-                                && sample.clear == stats.cleared
-                            {
-                                let record =
-                                    stats.records.entry(sample.layout.to_string()).or_default();
-                                if let Input::Down(key) = sample.input {
-                                    record.physical += 1;
-                                    *record.keys.entry(key.0).or_default() += 1;
-                                }
-                                record.output += sample.output as u64;
-                                dirty = true;
-                            }
+                        Ok(Message::Sample(sample)) => {
+                            dirty |= accumulate(&mut stats, &controls, &sample);
                             if sample.flags & TRACE != 0 && worker_flags.load(Relaxed) & TRACE != 0
                             {
                                 if trace.len() == TRACE_LIMIT {
@@ -170,7 +251,32 @@ impl Recorder {
                                 trace_dirty = true;
                             }
                         }
-                        Err(mpsc::RecvTimeoutError::Timeout) => (),
+                        Ok(Message::Report(session, event)) => {
+                            if let Some(current) = &mut report
+                                && current.session == session
+                            {
+                                current.push(event);
+                            }
+                        }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if report_stopping && worker_in_flight.load(SeqCst) == 0
+                                && let Some(mut current) = report.take()
+                            {
+                                // After closing the gate and observing no producers, drain
+                                // messages sent between the timeout and that observation.
+                                for message in receiver.try_iter().take(4096) {
+                                    match message {
+                                        Message::Report(session, event) if session == current.session => current.push(event),
+                                        Message::Sample(sample) => {
+                                            dirty |= accumulate(&mut stats, &controls, &sample);
+                                        }
+                                        Message::Report(..) => {}
+                                    }
+                                }
+                                finish_report(current, &mut status, &report_path, &status_path, worker_report_dropped.load(Relaxed));
+                                report_stopping = false;
+                            }
+                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     }
                 }
@@ -178,9 +284,16 @@ impl Recorder {
                     flush(&stats_path, &stats);
                 }
                 let _ = fs::remove_file(trace_path);
+                if let Some(mut current) = report {
+                    current.ended_with_resident = true;
+                    finish_report(current, &mut status, &report_path, &status_path, worker_report_dropped.load(Relaxed));
+                }
             })?;
         Ok(Self {
             sender: Some(sender),
+            report_session,
+            report_in_flight,
+            report_dropped,
             flags,
             dropped,
             worker: Some(worker),
@@ -192,16 +305,39 @@ impl Recorder {
         self.flags.load(Relaxed)
     }
 
+    pub fn trace_ticket(&self) -> Option<TraceTicket> {
+        let session = self.report_session.load(SeqCst);
+        if session == 0 {
+            return None;
+        }
+        self.report_in_flight.fetch_add(1, SeqCst);
+        let ticket = TraceTicket {
+            session,
+            in_flight: self.report_in_flight.clone(),
+        };
+        (self.report_session.load(SeqCst) == session).then_some(ticket)
+    }
+
+    pub fn report(&self, ticket: &TraceTicket, event: Event) {
+        if let Some(sender) = &self.sender
+            && sender
+                .try_send(Message::Report(ticket.session, event))
+                .is_err()
+        {
+            self.report_dropped.fetch_add(1, Relaxed);
+        }
+    }
+
     pub fn record(
         &self,
         layout: &Arc<str>,
         at: Time,
         input: Input,
         context: Context,
-        result: (bool, usize, Vec<Commit>, Diagnostics),
+        result: (bool, usize, usize, Vec<Commit>, Diagnostics),
         flags: u8,
     ) {
-        let (captured, output, commits, diagnostics) = result;
+        let (captured, output, efficiency_output, commits, diagnostics) = result;
         let collect = flags & STATS != 0
             && context.enabled
             && (matches!(input, Input::Down(_)) || output != 0);
@@ -213,18 +349,19 @@ impl Recorder {
         if (collect || trace)
             && self.sender.as_ref().is_some_and(|sender| {
                 sender
-                    .try_send(Sample {
+                    .try_send(Message::Sample(Sample {
                         layout: layout.clone(),
                         at,
                         input,
                         context,
                         captured,
                         output,
+                        efficiency_output,
                         flags: (u8::from(collect) * STATS) | (u8::from(trace) * TRACE),
                         commits,
                         diagnostics,
                         clear: self.clear.load(Relaxed),
-                    })
+                    }))
                     .is_err()
             })
         {
@@ -240,6 +377,37 @@ impl Drop for Recorder {
             let _ = worker.join();
         }
     }
+}
+
+fn finish_report(
+    mut report: Report,
+    status: &mut ReportStatus,
+    path: &Path,
+    status_path: &Path,
+    dropped: u64,
+) {
+    report.dropped = dropped;
+    status.recording = false;
+    status.ready = flush(path, &report);
+    flush(status_path, status);
+}
+
+fn accumulate(stats: &mut Statistics, controls: &Controls, sample: &Sample) -> bool {
+    if sample.flags & STATS == 0 || !controls.enabled || sample.clear != stats.cleared {
+        return false;
+    }
+    let record = stats.records.entry(sample.layout.to_string()).or_default();
+    let efficiency = record
+        .efficiency
+        .get_or_insert_with(EfficiencyCounts::default);
+    if let Input::Down(key) = sample.input {
+        record.physical += 1;
+        *record.keys.entry(key.0).or_default() += 1;
+        efficiency.physical += u64::from(is_letter_or_digit_key(key.0));
+    }
+    record.output += sample.output as u64;
+    efficiency.output += sample.efficiency_output as u64;
+    true
 }
 
 fn candidate_label(status: CandidateStatus) -> &'static str {
@@ -321,7 +489,14 @@ pub(crate) fn settings(path: &Path, op: &str) -> io::Result<Value> {
                 .checked_add(1)
                 .ok_or_else(|| io::Error::other("clear counter exhausted"))?
         }
-        "statistics-trace-start" => controls.trace_until = seconds() + 60,
+        "statistics-trace-start" => {
+            controls.trace_id = (SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(io::Error::other)?
+                .as_millis() as u64)
+                .max(controls.trace_id.saturating_add(1));
+            controls.trace_until = seconds() + 60;
+        }
         "statistics-trace-stop" => controls.trace_until = 0,
         "statistics-read" | "statistics-export" => (),
         _ => {
@@ -355,10 +530,35 @@ pub(crate) fn settings(path: &Path, op: &str) -> io::Result<Value> {
     } else {
         None
     };
+    let status: ReportStatus = read(&companion(&path, "diagnostic-status.json"))?;
+    let current = status.session == controls.trace_id && controls.trace_id != 0;
+    let waiting = controls.trace_id != 0 && seconds() <= controls.trace_id / 1000 + 62;
     Ok(
         json!({"statistics":stats.records, "enabled":controls.enabled,
-        "tracing":controls.trace_until > seconds(), "trace":trace, "export":export}),
+            "tracing":controls.trace_until > seconds() && (!current || status.recording), "trace":trace, "export":export,
+            "diagnosticRecording": current && status.recording,
+        "diagnosticRemainingMs": controls.trace_until.saturating_sub(seconds()) * 1000,
+            "diagnosticReady": current && status.ready,
+            "diagnosticPending": waiting && (!current || status.recording),
+            "diagnosticFinished": (current && !status.recording) || (controls.trace_id != 0 && !waiting),
+        }),
     )
+}
+
+pub(crate) fn diagnostic_report(path: &Path) -> io::Result<Report> {
+    let path = path.canonicalize()?;
+    let controls: Controls = read(&companion(&path, "statistics-control.json"))?;
+    let status: ReportStatus = read(&companion(&path, "diagnostic-status.json"))?;
+    if status.recording || !status.ready || status.session != controls.trace_id {
+        return Err(io::Error::other(
+            "診断を停止し、保存の準備が完了するまでお待ちください。",
+        ));
+    }
+    let report = crate::diagnostic::read(&companion(&path, "diagnostic.json"))?;
+    if report.session != status.session {
+        return Err(io::Error::other("診断の記録が切り替わりました。"));
+    }
+    Ok(report)
 }
 
 #[derive(Deserialize)]
@@ -430,6 +630,31 @@ mod tests {
     use kikyo_core::Key;
 
     #[test]
+    fn efficiency_counts_letters_and_digits_across_output_forms() {
+        use kikyo_core::legacy::KeySpec::*;
+        let strokes = [
+            Char('a'),
+            Char('7'),
+            Char('!'),
+            Char(' '),
+            Scancode(0x1e, false),
+            Scancode(0x4f, false),
+            Scancode(0x4f, true),
+            VirtualKey(0x66),
+            VirtualKey(0x0d),
+            DirectString("あ２ A9!?\r\n".into()),
+            ImeOn,
+        ];
+        assert_eq!(strokes.iter().map(efficiency_output).sum::<usize>(), 9);
+        let old: Counts = serde_json::from_value(json!({
+            "physical": 7, "output": 9, "keys": {"28": 7}
+        }))
+        .unwrap();
+        assert!(old.efficiency.is_none());
+        assert_eq!(old.keys[&28], 7);
+    }
+
+    #[test]
     fn settings_and_worker_record_export_clear_and_restore() {
         let dir = std::env::temp_dir().join(format!("kikyo-statistics-{}", std::process::id()));
         let _ = fs::create_dir(&dir);
@@ -457,10 +682,18 @@ mod tests {
         let name: Arc<str> = "新下駄".into();
         recorder.record(
             &name,
+            500,
+            Input::Down(Key(28)),
+            active,
+            (true, 1, 0, vec![], Diagnostics::default()),
+            STATS,
+        );
+        recorder.record(
+            &name,
             1000,
             Input::Down(Key(30)),
             active,
-            (true, 0, vec![], Diagnostics::default()),
+            (true, 0, 0, vec![], Diagnostics::default()),
             STATS | TRACE,
         );
         recorder.record(
@@ -471,6 +704,7 @@ mod tests {
             (
                 true,
                 2,
+                1,
                 vec![Commit {
                     at: 2000,
                     keys: vec![30],
@@ -488,7 +722,7 @@ mod tests {
                 enabled: false,
                 ..active
             },
-            (false, 0, vec![], Diagnostics::default()),
+            (false, 0, 0, vec![], Diagnostics::default()),
             STATS,
         );
         let result = loop {
@@ -499,8 +733,13 @@ mod tests {
             assert!(Instant::now() < deadline, "worker did not publish results");
             thread::sleep(Duration::from_millis(15));
         };
-        assert_eq!(result["statistics"]["新下駄"]["physical"], 1);
-        assert_eq!(result["statistics"]["新下駄"]["output"], 2);
+        assert_eq!(result["statistics"]["新下駄"]["physical"], 2);
+        assert_eq!(result["statistics"]["新下駄"]["output"], 3);
+        assert_eq!(result["statistics"]["新下駄"]["keys"]["28"], 1);
+        assert_eq!(
+            result["statistics"]["新下駄"]["efficiency"],
+            json!({"physical": 1, "output": 1})
+        );
         assert_eq!(result["statistics"]["新下駄"]["keys"]["30"], 1);
         assert_eq!(result["trace"][1]["commits"][0]["keys"][0], 30);
 
@@ -512,7 +751,7 @@ mod tests {
         assert!(!companion(&config, "keystrokes.json").exists());
         let recorder = Recorder::start(&config).unwrap();
         assert_eq!(
-            settings(&config, "statistics-read").unwrap()["statistics"]["新下駄"]["physical"],
+            settings(&config, "statistics-read").unwrap()["statistics"]["新下駄"]["efficiency"]["physical"],
             1
         );
         settings(&config, "statistics-trace-stop").unwrap();

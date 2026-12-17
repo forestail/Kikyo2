@@ -13,10 +13,12 @@ pub type Time = u64;
 pub type PressId = u64;
 
 /// Normalized physical position. The platform adapter assigns these codes.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
+)]
 pub struct Key(pub u16);
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Input {
     Down(Key),
     Up(Key),
@@ -27,13 +29,13 @@ pub enum Input {
 }
 
 /// Adapters change the generation on focus, IME, exclusion or hook changes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Context {
     pub generation: u64,
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Definition<A> {
     pub keys: Vec<Key>,
     pub continuous: Vec<Key>,
@@ -53,10 +55,11 @@ pub enum LayoutError {
     InvalidReleaseAction(usize),
 }
 
+#[derive(Clone)]
 pub struct Layout<A> {
-    definitions: Vec<Definition<A>>,
-    by_key: BTreeMap<Key, Vec<usize>>,
-    legacy_order: Vec<Vec<Key>>,
+    definitions: std::sync::Arc<[Definition<A>]>,
+    by_key: std::sync::Arc<BTreeMap<Key, Vec<usize>>>,
+    legacy_order: std::sync::Arc<[Vec<Key>]>,
 }
 
 impl<A> Layout<A> {
@@ -99,14 +102,33 @@ impl<A> Layout<A> {
             }
         }
         Ok(Self {
-            definitions,
-            by_key,
-            legacy_order,
+            definitions: definitions.into(),
+            by_key: by_key.into(),
+            legacy_order: legacy_order.into(),
         })
     }
 
     pub fn definition(&self, index: usize) -> &Definition<A> {
         &self.definitions[index]
+    }
+}
+
+impl<A: Clone + serde::Serialize> serde::Serialize for Layout<A> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut definitions = self.definitions.to_vec();
+        for (definition, order) in definitions.iter_mut().zip(self.legacy_order.iter()) {
+            definition.keys.clone_from(order);
+        }
+        serde::Serialize::serialize(&(!self.legacy_order.is_empty(), definitions), serializer)
+    }
+}
+
+impl<'de, A: serde::Deserialize<'de>> serde::Deserialize<'de> for Layout<A> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (legacy, definitions) = serde::Deserialize::deserialize(deserializer)?;
+        Self::build(definitions, legacy).map_err(|error| {
+            serde::de::Error::custom(format!("invalid diagnostic layout: {error:?}"))
+        })
     }
 }
 
@@ -118,7 +140,7 @@ pub struct Decision {
     pub repeat: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CandidateRejection {
     NoOverlap,
     ReleasedBeforeCompletion,
@@ -128,7 +150,7 @@ pub enum CandidateRejection {
     ClockLimit,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum CandidateStatus {
     WaitingForKeys,
     WaitingForTiming,
@@ -136,14 +158,14 @@ pub enum CandidateStatus {
     Rejected(CandidateRejection),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CandidateReport {
     pub at: Time,
     pub keys: Vec<Key>,
     pub status: CandidateStatus,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Diagnostics {
     pub candidates: Vec<CandidateReport>,
     pub truncated: bool,
@@ -218,6 +240,10 @@ impl<A> Engine<A> {
         self.diagnostics
             .take()
             .map_or_else(Diagnostics::default, RefCell::into_inner)
+    }
+
+    pub fn is_idle(&self) -> bool {
+        self.held.is_empty() && self.presses.is_empty() && !self.armed
     }
 
     pub fn layout(&self) -> &Layout<A> {

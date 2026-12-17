@@ -338,26 +338,42 @@ fn write_definition(path: &Path, settings: &str, request: &Value) -> Result<Path
 }
 
 #[cfg(windows)]
-fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result<Option<PathBuf>> {
-    use std::os::windows::ffi::OsStringExt;
+fn choose_file(
+    parent: Option<&tao::window::Window>,
+    save: bool,
+    diagnostic_dir: Option<&Path>,
+) -> Result<Option<PathBuf>> {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use tao::platform::windows::WindowExtWindows;
     use windows_sys::Win32::UI::Controls::Dialogs::*;
 
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<_>>();
-    let filter = wide(if save {
+    let diagnostic = diagnostic_dir.is_some();
+    let initial_dir: Vec<_> = diagnostic_dir
+        .map(|dir| dir.as_os_str().encode_wide().chain([0]).collect())
+        .unwrap_or_default();
+    let filter = wide(if diagnostic {
+        "Kikyo2 診断レポート (JSON)\0*.json\0"
+    } else if save {
         "Kikyo2 配列定義\0*.kky\0"
     } else {
         "配列ファイル\0*.kky;*.yab;*.bnz\0"
     });
-    let title = wide(if save {
+    let title = wide(if diagnostic {
+        "診断レポートを保存"
+    } else if save {
         "配列定義を保存"
     } else {
         "配列定義を選択"
     });
-    let extension = wide("kky");
+    let extension = wide(if diagnostic { "json" } else { "kky" });
     let mut buffer = vec![0u16; 32768];
     if save {
-        let default = wide("layout.kky");
+        let default = wide(if diagnostic {
+            "kikyo2-diagnostic.json"
+        } else {
+            "layout.kky"
+        });
         buffer[..default.len()].copy_from_slice(&default);
     }
     let mut dialog = OPENFILENAMEW {
@@ -365,6 +381,11 @@ fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result
         hwndOwner: parent.map_or(std::ptr::null_mut(), |window| window.hwnd() as _),
         lpstrFilter: filter.as_ptr(),
         lpstrTitle: title.as_ptr(),
+        lpstrInitialDir: if initial_dir.is_empty() {
+            std::ptr::null()
+        } else {
+            initial_dir.as_ptr()
+        },
         lpstrFile: buffer.as_mut_ptr(),
         nMaxFile: buffer.len() as u32,
         lpstrDefExt: if save {
@@ -405,13 +426,24 @@ fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result
 }
 
 #[cfg(target_os = "macos")]
-fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result<Option<PathBuf>> {
+fn choose_file(
+    parent: Option<&tao::window::Window>,
+    save: bool,
+    diagnostic_dir: Option<&Path>,
+) -> Result<Option<PathBuf>> {
     let dialog = rfd::FileDialog::new();
     let dialog = match parent {
         Some(window) => dialog.set_parent(window),
         None => dialog,
     };
-    Ok(if save {
+    Ok(if let Some(dir) = diagnostic_dir {
+        dialog
+            .set_directory(dir)
+            .set_title("診断レポートを保存")
+            .add_filter("Kikyo2 診断レポート (JSON)", &["json"])
+            .set_file_name("kikyo2-diagnostic.json")
+            .save_file()
+    } else if save {
         dialog
             .set_title("配列定義を保存")
             .add_filter("Kikyo2 配列定義", &["kky"])
@@ -473,11 +505,35 @@ fn handle(
         open_external_url(url)?;
         return Ok(json!({"openedUrl": url}));
     }
+    if op == "diagnostic-save" {
+        let mut report = crate::telemetry::diagnostic_report(path)?;
+        report.notes = serde_json::from_value(request["notes"].clone())?;
+        let Some(target) = choose_file(parent, true, path.parent())? else {
+            return Ok(json!({"diagnosticSaved": null}));
+        };
+        let target = if target.extension().is_none() {
+            target.with_extension("json")
+        } else {
+            target
+        };
+        let bytes = serde_json::to_vec_pretty(&report)?;
+        if bytes.len() as u64 > crate::diagnostic::MAX_REPORT_BYTES {
+            return Err("診断レポートが大きすぎます。短い手順で再現してください。".into());
+        }
+        match std::fs::read(&target) {
+            Ok(original) => crate::profile::save_file(&target, &original, &bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                create_new(&target, &bytes)?
+            }
+            Err(error) => return Err(error.into()),
+        }
+        return Ok(json!({"diagnosticSaved": target}));
+    }
     if op.starts_with("statistics-") {
         return Ok(crate::telemetry::settings(path, op)?);
     }
     if matches!(op, "browse-add" | "browse-replace") {
-        let file = choose_definition(parent, false)?;
+        let file = choose_file(parent, false, None)?;
         return Ok(json!({"file":file,"add":op=="browse-add"}));
     }
     if matches!(op, "new-definition" | "save-definition-as") {
@@ -492,7 +548,7 @@ fn handle(
             )?;
             compose_definition(&request, &original, request["sourceKky"] == true)?
         };
-        let Some(target) = choose_definition(parent, true)? else {
+        let Some(target) = choose_file(parent, true, None)? else {
             return Ok(json!({"file":null}));
         };
         let target = if target.extension().is_none() {
@@ -765,7 +821,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert_eq!(response["about"]["version"], "0.1.1");
+        assert_eq!(response["about"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(response["about"]["license"], "MIT");
         assert_eq!(response["about"]["author"], "forestail");
         assert!(

@@ -210,7 +210,7 @@ impl KeyboardMap {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Modifiers {
     pub ctrl: bool,
     pub shift: bool,
@@ -224,7 +224,7 @@ impl Modifiers {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum KeySpec {
     Char(char),
     Scancode(u16, bool),
@@ -234,7 +234,7 @@ pub enum KeySpec {
     DirectString(String),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeyStroke {
     pub key: KeySpec,
     pub mods: Modifiers,
@@ -246,7 +246,7 @@ enum Token {
     KeySequence(Vec<KeyStroke>),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Cell {
     /// Empty field, 無 or xx. The legacy parser leaves this position undefined.
     Transparent,
@@ -574,6 +574,13 @@ impl Document {
         let section = self
             .section(name)
             .ok_or_else(|| error(1, 1, format!("missing section [{name}]")))?;
+        // Legacy shift keys can also appear on the cell side of a chord.
+        let shift_keys: BTreeSet<_> = section
+            .planes
+            .iter()
+            .flat_map(|plane| &plane.modifiers)
+            .filter_map(|name| map.key_named(name))
+            .collect();
         let mut definitions = Vec::new();
         let mut locations = Vec::new();
         let mut unmapped = Vec::new();
@@ -607,7 +614,13 @@ impl Document {
                 definitions.push(Definition {
                     keys,
                     continuous: if continuous {
-                        modifiers.clone()
+                        modifiers
+                            .iter()
+                            .copied()
+                            .chain(
+                                (!modifiers.is_empty() && shift_keys.contains(&key)).then_some(key),
+                            )
+                            .collect()
                     } else {
                         Vec::new()
                     },

@@ -16,8 +16,10 @@ const DEFAULT_TIMING: Timing = Timing::Overlap {
     minimum_percent: 35,
 };
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Planes {
     pub active: bool,
+    #[serde(with = "plane_name")]
     pub name: std::sync::Arc<str>,
     pub base: Layout<Cell>,
     pub thumbs: Vec<Thumb>,
@@ -27,15 +29,48 @@ pub(crate) struct Planes {
     pub character_keys: std::collections::BTreeSet<Key>,
     pub virtual_thumbs: std::collections::BTreeSet<Key>,
     pub pinky_shifts: Vec<Thumb>,
+    #[serde(with = "plane_ime_keys")]
     pub ime_keys: BTreeMap<Key, KeySpec>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Thumb {
     pub key: Key,
     pub mode: ThumbMode,
     pub tap: Option<Key>,
     pub repeat: bool,
     pub plane: Option<Layout<Cell>>,
+}
+
+mod plane_name {
+    use serde::{Deserialize, Deserializer, Serializer};
+    use std::sync::Arc;
+
+    pub fn serialize<S: Serializer>(name: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(name)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Arc<str>, D::Error> {
+        String::deserialize(deserializer).map(Into::into)
+    }
+}
+
+mod plane_ime_keys {
+    use super::{BTreeMap, Key, KeySpec};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(
+        keys: &BTreeMap<Key, KeySpec>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(keys)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<BTreeMap<Key, KeySpec>, D::Error> {
+        Vec::<(Key, KeySpec)>::deserialize(deserializer).map(|keys| keys.into_iter().collect())
+    }
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -488,6 +523,15 @@ impl Snapshot {
             });
         let uses_kana = document.section("ローマ字シフト無し").is_none()
             && document.section("かなシフト無し").is_some();
+        let thumb_section = |slot: &str| {
+            let prefix = if uses_kana { "かな" } else { "ローマ字" };
+            match slot {
+                "left" => format!("{prefix}左親指シフト"),
+                "right" => format!("{prefix}右親指シフト"),
+                "ext1" => "拡張親指シフト1".into(),
+                _ => "拡張親指シフト2".into(),
+            }
+        };
         let continuous = options.continuous.unwrap_or(false);
         let timing = options.timing.unwrap_or(DEFAULT_TIMING);
         let repeat_assigned = options.repeat_assigned.unwrap_or(true);
@@ -502,6 +546,12 @@ impl Snapshot {
         if let Some(report) = report.as_deref_mut() {
             report["layout"] = json!({"path": path, "name": document.name});
             report["layout"]["input"] = json!(if uses_kana { "kana" } else { "romaji" });
+            report["thumbPlanes"] = json!(
+                ["left", "right", "ext1", "ext2"]
+                    .into_iter()
+                    .filter(|slot| document.section(&thumb_section(slot)).is_some())
+                    .collect::<Vec<_>>()
+            );
             report["timing"] = sourced(timing_value(timing), source(&|p| p.timing.is_some()));
             report["character"] = json!({
                 "continuous": sourced(json!(continuous), source(&|p| p.continuous.is_some())),
@@ -553,13 +603,7 @@ impl Snapshot {
                 describe_thumb(None);
                 continue;
             }
-            let prefix = if uses_kana { "かな" } else { "ローマ字" };
-            let section = match thumb.slot {
-                "left" => format!("{prefix}左親指シフト"),
-                "right" => format!("{prefix}右親指シフト"),
-                "ext1" => "拡張親指シフト1".into(),
-                _ => "拡張親指シフト2".into(),
-            };
+            let section = thumb_section(thumb.slot);
             if inherited && document.section(&section).is_none() {
                 describe_thumb(Some("missing-plane"));
                 continue;
@@ -1469,6 +1513,7 @@ mod tests {
             "legacy-default"
         );
         assert_eq!(report["thumb"]["left"]["value"]["key"], "none");
+        assert_eq!(report["thumbPlanes"], json!(["left"]));
         assert_eq!(report["thumb"]["left"]["source"]["kind"], "registration");
         assert_eq!(
             report["thumb"]["ext1"]["unavailable"]["reason"],

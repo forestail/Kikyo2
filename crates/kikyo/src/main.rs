@@ -1,5 +1,9 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(any(windows, target_os = "macos"))]
 mod about;
+#[cfg(any(windows, target_os = "macos"))]
+mod diagnostic;
 #[cfg(any(windows, target_os = "macos"))]
 mod legacy_migration;
 #[cfg(all(test, not(target_os = "macos")))]
@@ -34,11 +38,17 @@ mod windows_tray;
 fn main() -> std::process::ExitCode {
     let mut args = std::env::args_os().skip(1);
     let command = args.next();
+    let resident = command.as_deref() == Some(std::ffi::OsStr::new("--resident-settings"));
+    #[cfg(windows)]
+    if !resident {
+        // Reuse an existing terminal for command output and Ctrl+C.
+        use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+        unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+    }
     if command.as_deref() == Some(std::ffi::OsStr::new("--version")) {
         println!("Kikyo2 {}", env!("CARGO_PKG_VERSION"));
         return std::process::ExitCode::SUCCESS;
     }
-    let resident = command.as_deref() == Some(std::ffi::OsStr::new("--resident-settings"));
     if resident || command.as_deref() == Some(std::ffi::OsStr::new("--settings")) {
         let result = args
             .next()
@@ -66,6 +76,13 @@ fn main() -> std::process::ExitCode {
         #[cfg(windows)]
         use windows_startup as startup;
         return exit_status(startup::run(&args.collect::<Vec<_>>()));
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--replay-diagnostic")) {
+        let result = match (args.next(), args.next()) {
+            (Some(path), None) => diagnostic::run(std::path::Path::new(&path)),
+            _ => Err("usage: kikyo2 --replay-diagnostic <report.json>".into()),
+        };
+        return exit_status(result);
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("--show-effective")) {
         let result = match (args.next(), args.next()) {

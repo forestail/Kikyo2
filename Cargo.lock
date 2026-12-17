@@ -1152,14 +1152,14 @@ dependencies = [
 
 [[package]]
 name = "kikyo-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "kikyo2"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64",
  "embed-resource",

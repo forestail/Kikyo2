@@ -1,6 +1,6 @@
 [package]
 name = "kikyo2"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 authors = ["forestail"]
 license = "MIT"
@@ -8,7 +8,7 @@ repository = "https://github.com/forestail/Kikyo2"
 
 [dependencies]
 base64 = "0.22"
-kikyo-core = { version = "0.1.1", path = "../kikyo-core" }
+kikyo-core = { version = "0.1.2", path = "../kikyo-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 

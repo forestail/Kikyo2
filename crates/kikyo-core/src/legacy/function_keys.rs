@@ -41,6 +41,8 @@ pub(super) fn parse_function_key_spec(name: &str) -> Option<FunctionTarget> {
         "拡張3" => Some(physical_key(0x0203, false)),
         "拡張4" => Some(physical_key(0x0204, false)),
         "Capsロック" => return Some(FunctionTarget::CapsLock),
+        "日" => return Some(FunctionTarget::ImeOn),
+        "英" => return Some(FunctionTarget::ImeOff),
         "かなロック" => return Some(FunctionTarget::KanaLock),
         _ => function_key_scancode_from_name(name).map(|sc| physical_key(sc, false)),
     }?;

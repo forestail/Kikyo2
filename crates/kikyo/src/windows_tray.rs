@@ -289,11 +289,13 @@ unsafe extern "system" fn window_proc(
                 WM_CONTEXTMENU | NIN_SELECT | KEY_SELECT
             ) =>
         {
-            let point = POINT {
-                x: i32::from(wparam as i16),
-                y: i32::from((wparam >> 16) as i16),
-            };
             let command = if lparam as u16 as u32 == WM_CONTEXTMENU {
+                // WM_CONTEXTMENU has no documented anchor in the tray callback.
+                // Read the pointer in the same DPI context as TrackPopupMenu.
+                let mut point = POINT::default();
+                if unsafe { GetCursorPos(&mut point) } == 0 {
+                    return 0;
+                }
                 let source = LAYOUT_MENU.with(|slot| slot.borrow().clone());
                 let layouts = source
                     .as_ref()

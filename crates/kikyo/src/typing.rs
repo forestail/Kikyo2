@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kikyo_core::legacy::{Cell, KeySpec, KeyStroke, Modifiers, ThumbMode};
 use kikyo_core::{Context, Engine, Input, Key, Layout, Time, Timing};
@@ -29,6 +29,7 @@ pub(crate) struct Typing {
     repeat_unassigned: bool,
     character_keys: BTreeSet<Key>,
     pinky_shifts: BTreeSet<Key>,
+    ime_keys: BTreeMap<Key, KeySpec>,
 }
 
 impl Typing {
@@ -54,6 +55,7 @@ impl Typing {
             repeat_unassigned: planes.repeat_unassigned,
             character_keys: planes.character_keys,
             pinky_shifts,
+            ime_keys: planes.ime_keys,
         }
     }
 
@@ -63,6 +65,7 @@ impl Typing {
 
     pub fn replace(&mut self, planes: Planes) {
         self.name = planes.name;
+        self.ime_keys = planes.ime_keys;
         self.clear_prefix();
         self.engine.replace_layout(planes.base, planes.timing);
         self.timing = planes.timing;
@@ -74,6 +77,10 @@ impl Typing {
         self.repeat_assigned = planes.repeat_assigned;
         self.repeat_unassigned = planes.repeat_unassigned;
         self.character_keys = planes.character_keys;
+    }
+
+    pub fn is_ime_key(&self, key: Key) -> bool {
+        self.ime_keys.contains_key(&key)
     }
 
     pub fn is_pinky_shift(&self, key: Key) -> bool {
@@ -125,6 +132,7 @@ impl Typing {
         at: Time,
         context: Context,
         input: Input,
+        ime_keys_enabled: bool,
         mut output: impl FnMut(&[KeyStroke]),
     ) -> bool {
         let flags = self
@@ -132,14 +140,14 @@ impl Typing {
             .as_ref()
             .map_or(0, |recorder| recorder.flags());
         if flags == 0 {
-            return self.process(at, context, input, output);
+            return self.process(at, context, input, ime_keys_enabled, output);
         }
         if flags & crate::telemetry::TRACE != 0 {
             self.commits = Some(Vec::new());
             self.engine.start_diagnostics();
         }
         let mut count = 0;
-        let captured = self.process(at, context, input, |strokes| {
+        let captured = self.process(at, context, input, ime_keys_enabled, |strokes| {
             count += strokes
                 .iter()
                 .map(|stroke| match &stroke.key {
@@ -169,6 +177,7 @@ impl Typing {
         at: Time,
         context: Context,
         input: Input,
+        ime_keys_enabled: bool,
         mut output: impl FnMut(&[KeyStroke]),
     ) -> bool {
         if let Input::Down(key) = input {
@@ -176,6 +185,17 @@ impl Typing {
                 return true;
             }
             self.prefix_down = None;
+            if ime_keys_enabled && let Some(action) = self.ime_keys.get(&key).cloned() {
+                self.recognize(at, context, Input::Boundary, &mut output);
+                self.clear_prefix();
+                self.held.iter_mut().for_each(|thumb| thumb.used = true);
+                self.captured.insert(key);
+                output(&[KeyStroke {
+                    key: action,
+                    mods: Modifiers::default(),
+                }]);
+                return true;
+            }
             if context.enabled
                 && let Some(slot) = self.thumbs.iter().position(|thumb| thumb.key == key)
             {
@@ -331,10 +351,74 @@ mod tests {
 
     fn send(typing: &mut Typing, context: Context, at: Time, input: Input) -> (bool, Vec<KeySpec>) {
         let mut output = Vec::new();
-        let intercept = typing.step(at, context, input, |strokes| {
+        let intercept = typing.step(at, context, input, context.enabled, |strokes| {
             output.extend(strokes.iter().map(|stroke| stroke.key.clone()));
         });
         (intercept, output)
+    }
+
+    #[test]
+    fn function_keys_switch_ime_once_even_when_conversion_is_off() {
+        let nonconvert = physical_key(0x7b, false);
+        let planes = Snapshot::File {
+            path: "test.kky".into(),
+            bytes: format!("[機能キー]\n無変換,英\n変換,日\n{TABLE}").into_bytes(),
+        }
+        .compile()
+        .unwrap();
+        let ime_off = Context {
+            enabled: false,
+            ..ACTIVE
+        };
+        let mut typing = Typing::new(planes, ime_off);
+        let mut at = 0;
+        let mut press = |typing: &mut Typing, context, enabled, input| {
+            at += 1;
+            let mut keys = Vec::new();
+            let captured = typing.step(at, context, input, enabled, |strokes| {
+                keys.extend(strokes.iter().map(|stroke| stroke.key.clone()));
+            });
+            (captured, keys)
+        };
+
+        assert_eq!(
+            press(&mut typing, ime_off, false, Input::Down(CONVERT)),
+            (false, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ime_off, true, Input::Up(CONVERT)),
+            (false, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ime_off, true, Input::Down(CONVERT)),
+            (true, vec![KeySpec::ImeOn])
+        );
+        assert_eq!(
+            press(&mut typing, ACTIVE, true, Input::Repeat(CONVERT)),
+            (true, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ACTIVE, true, Input::Up(CONVERT)),
+            (true, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ACTIVE, true, Input::Down(nonconvert)),
+            (true, vec![KeySpec::ImeOff])
+        );
+
+        typing.replace(compile("").unwrap());
+        assert_eq!(
+            press(&mut typing, ime_off, false, Input::Repeat(nonconvert)),
+            (true, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ime_off, false, Input::Up(nonconvert)),
+            (true, vec![])
+        );
+        assert_eq!(
+            press(&mut typing, ime_off, true, Input::Down(nonconvert)),
+            (false, vec![])
+        );
     }
 
     #[test]
@@ -358,7 +442,7 @@ mod tests {
                 (550_000, Input::Up(a)),
                 (560_000, Input::Up(shift)),
             ] {
-                typing.step(at, ACTIVE, input, |strokes| {
+                typing.step(at, ACTIVE, input, true, |strokes| {
                     output.extend_from_slice(strokes)
                 });
             }

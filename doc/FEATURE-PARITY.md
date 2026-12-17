@@ -19,6 +19,8 @@
 
 Kikyo2では、四打鍵以上の定義と再生、任意の打鍵診断も確認する。現行の時間判定と既知の誤入力の互換は求めず、変更される設定値の意味と移行方法を明記する。
 
+Windows のトレイは、メニューを表示するスレッドでポインターの画面座標を取得して表示位置を決める。表示倍率 100%、125%、150% と倍率の異なる複数画面で、右クリック位置を基準に開くことを確認する。今回の Release ビルドは成功した。実行環境の通知領域を検出できず、表示位置の実機確認は未実施。
+
 ## 段階 1 の確認結果
 
 Windows のヘッドレス再生で、手入力した新下駄の代表セルと合成配列を使用した。「にゅうりょく」の誤分解と「のが」の誤結合、順不同の三打鍵、四打鍵の候補競合、文字キーと Space の連続シフト、Space 単打、再押下・リピート、対象外キー、明示的な無出力、コンテキスト・配列変更を確認した。macOS での再生と両 OS の実アプリ入力は検証待ち。
@@ -122,3 +124,7 @@ Windows の Release 版で、表示名を未保存のままトレイから別の
 パッケージ・Windows バージョン情報リソース・Inno Setup 定義・macOS `Info.plist` のバージョンを `0.1.1` に更新し、リポジトリ直下に MIT ライセンス（`LICENSE`）を追加して配布アセットへ含めた。設定画面のサイドバーに「桔梗について」を追加し、バージョン・実行環境・作者（`forestail`）・MIT ライセンス全文・直接依存クレート一覧・サードパーティライセンス通知（WHATWG BSD-3-Clause、Tao Apache-2.0、ICU4X Unicode-3.0、zlib-rs Zlib、macOS 向け option-ext MPL-2.0 等）および許可済み公式 URL のブラウザー起動を表示できるようにした。
 
 自動検証で `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets`、`kikyo-core` 全テスト 22 件、`kikyo2` の `about` / `settings` 新設テスト 4 件を含む通常テスト 48 件（サンドボックスのレジストリアクセス制限に伴う 2 件および対話デスクトップ用 ignored 14 件を除く）、Windows Release ビルド、`kikyo2.exe --version`（`Kikyo2 0.1.1`）と PE VersionInfo（`0.1.1` / `forestail`）、`scripts/package_release.py` のバージョン読込、macOS（`aarch64-apple-darwin` / `x86_64-apple-darwin`）の `DOCS_RS=1 cargo check` を確認した。実 WebView（Windows WebView2 / macOS WKWebView）上での目視・リンク起動確認および実機レジストリ関連テストは未実施。
+
+### 機能キーからの IME 切替
+
+`[機能キー]` の置換先で `英`（IME オフ）と `日`（IME オン）を選べる。Windows の自動テストで定義の読み込み、IME オフ中のオン操作、押下リピートの抑止と配列切替後の離鍵を確認した。設定画面の候補ラベルと保存値は JavaScript で検証した。実際の WebView と日本語 IME での切替は両 OS とも未確認。macOS のクロスチェックは Objective-C コンパイラがないため依存クレートのビルドで中断した。

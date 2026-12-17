@@ -307,12 +307,13 @@ impl Runtime {
         self.typing.replace(planes);
     }
 
-    fn step(&mut self, input: Input) -> bool {
+    fn step(&mut self, input: Input, ime_keys_enabled: bool) -> bool {
         let at = self.now();
         let out = &mut self.out;
-        self.typing.step(at, self.context, input, |strokes| {
-            out.push(Output::Sequence(strokes.to_vec()));
-        })
+        self.typing
+            .step(at, self.context, input, ime_keys_enabled, |strokes| {
+                out.push(Output::Sequence(strokes.to_vec()));
+            })
     }
 
     fn modifier_changed(&mut self, code: u16, flags: u64, target: i32) -> bool {
@@ -331,9 +332,11 @@ impl Runtime {
                 return false;
             }
             if flags & side != 0
-                && self.context.enabled
                 && self.focus.is_some_and(|(pid, _)| pid == target)
-                && keys::normalized(code).is_some_and(|key| self.virtual_thumbs.contains(&key))
+                && keys::normalized(code).is_some_and(|key| {
+                    self.typing.is_ime_key(key)
+                        || (self.context.enabled && self.virtual_thumbs.contains(&key))
+                })
             {
                 let visible = keys::visible_flags(flags, self.captured_modifiers | side);
                 if visible & SHORTCUT == 0 && self.keyboard(code, visible, false, false, target) {
@@ -410,13 +413,17 @@ impl Runtime {
             }
             return true;
         }
-        if self.step(input) {
+        let ime_keys_enabled = self.has_layout
+            && self.settings.enabled
+            && !self.shortcut
+            && self.focus.is_some_and(|(pid, _)| pid == target);
+        if self.step(input, ime_keys_enabled) {
             return true;
         }
         let editing =
             matches!(code, SPACE | 0x24 | 0x30 | 0x33 | 0x73..=0x75 | 0x77 | 0x79 | 0x7b..=0x7e);
         if !up && editing {
-            self.step(Input::Boundary);
+            self.step(Input::Boundary, false);
         }
         if matches!(input, Input::Down(_)) && self.context.enabled && editing {
             self.out.push(Output::Tap(code, flags));
@@ -750,7 +757,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let target = current_target(&state.settings, sample.as_ref(), state.invalid_before);
         state.update(target, source_id.clone());
-        state.step(Input::Clock);
+        state.step(Input::Clock, false);
         if let Some((pid, _)) = target
             && !state.out.is_empty()
         {
@@ -760,7 +767,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             source_id = input_source();
             let checked = current_target(&state.settings, latest.as_ref(), state.invalid_before);
             state.update(checked, source_id.clone());
-            if checked == target && state.context.enabled {
+            if checked == target {
                 post_output(pid, std::mem::take(&mut state.out));
             }
         }

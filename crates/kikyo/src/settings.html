@@ -2625,7 +2625,7 @@
   <aside aria-label="設定メニュー">
     <div class="brand">
       <img src="data:image/x-icon;base64,ICON_DATA" alt="" />
-      <span class="brand-name">桔梗 (Kikyo)</span>
+      <span class="brand-name">桔梗（Kikyo2）</span>
     </div>
 
     <div class="nav-group">
@@ -3369,6 +3369,8 @@
       "拡張4",
       "Capsロック",
       "かなロック",
+      "英",
+      "日",
     ];
 
     const DEFAULT_JIS_MATRIX = [
@@ -4796,8 +4798,9 @@
             el(srcList, "option", { value: k });
           }
           const dstList = el(editorHost, "datalist", { id: "kikyo-fkey-targets" });
+          const imeLabels = { "英": "英（IMEオフ）", "日": "日（IMEオン）" };
           for (const k of FUNCTION_KEY_TARGETS) {
-            el(dstList, "option", { value: k });
+            el(dstList, "option", { value: k, label: imeLabels[k] });
           }
 
           renderEditBar(false);
@@ -7039,7 +7042,7 @@
         heroBody,
         "p",
         { class: "about-hero-desc" },
-        "高速な新下駄の連打から、薙刀式の三打鍵・連続シフトまで。配列ごとの打鍵感で使える日本語キーボード配列エミュレータ。",
+        "クロスプラットフォーム対応、Rust 製の次世代日本語キーボード配列エミュレータ。",
       );
 
       const infoBody = el(infoCard, "div", { class: "card-body" });

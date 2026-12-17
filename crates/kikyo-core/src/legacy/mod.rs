@@ -288,6 +288,8 @@ pub enum FunctionTarget {
     Key(Key),
     CapsLock,
     KanaLock,
+    ImeOn,
+    ImeOff,
 }
 
 #[derive(Debug, Default)]

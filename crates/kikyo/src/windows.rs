@@ -256,6 +256,7 @@ struct DeferredKey {
 
 struct Runtime {
     has_layout: bool,
+    ime_keys_enabled: bool,
     start: Instant,
     typing: Typing,
     context: Context,
@@ -282,6 +283,7 @@ impl Runtime {
         Self {
             start: Instant::now(),
             has_layout: planes.active,
+            ime_keys_enabled: false,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: BTreeSet::new(),
             typing: Typing::new(planes, context),
@@ -320,13 +322,12 @@ impl Runtime {
         };
         let allowed =
             self.settings.exclusions.is_empty() || (sample.focus == focus && sample.allowed);
-        let enabled = self.has_layout && self.settings.enabled
-            && focus.control != 0
+        self.ime_keys_enabled =
+            self.has_layout && self.settings.enabled && focus.control != 0 && !shortcut && allowed;
+        let enabled = self.ime_keys_enabled
             // Some IMEs report native input without the ROMAN bit even in romaji mode.
             // The selected definition determines the output style.
-            && (self.settings.ime == LiveIme::Always || mode != Mode::Off)
-            && !shortcut
-            && allowed;
+            && (self.settings.ime == LiveIme::Always || mode != Mode::Off);
         if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
             self.out.clear();
             self.typing.cancel_layers();
@@ -349,9 +350,10 @@ impl Runtime {
     fn step(&mut self, input: Input) -> bool {
         let at = self.now();
         let out = &mut self.out;
-        self.typing.step(at, self.context, input, |strokes| {
-            out.push(Output::Sequence(strokes.to_vec()));
-        })
+        self.typing
+            .step(at, self.context, input, self.ime_keys_enabled, |strokes| {
+                out.push(Output::Sequence(strokes.to_vec()));
+            })
     }
 
     fn replace(&mut self, planes: Planes) {
@@ -383,8 +385,10 @@ impl Runtime {
         let key = physical_key(scan, extended);
         let modifier = MODIFIERS.iter().any(|&(_, physical)| physical == key);
         let already_captured = modifier && self.captured_modifiers.contains(&key);
-        let candidate =
-            modifier && !up && !self.pressed.contains(&key) && self.virtual_thumbs.contains(&key);
+        let candidate = modifier
+            && !up
+            && !self.pressed.contains(&key)
+            && (self.virtual_thumbs.contains(&key) || self.typing.is_ime_key(key));
         let alt_consumed = |key: Key| key.0 & 0x7fff == 0x38;
         let alt_routed = candidate && alt_consumed(key)
             || self.captured_modifiers.iter().copied().any(alt_consumed);

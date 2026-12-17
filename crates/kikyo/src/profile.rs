@@ -6,8 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 use kikyo_core::legacy::{
-    Cell, Document, KeySpec, KeyStroke, KeyboardMap, Location, Modifiers, ProfileOptions,
-    ThumbChord, ThumbMode, ThumbTap, new_ax, new_jis_106, new_us_101, physical_key,
+    Cell, Document, FunctionTarget, KeySpec, KeyStroke, KeyboardMap, Location, Modifiers,
+    ProfileOptions, ThumbChord, ThumbMode, ThumbTap, new_ax, new_jis_106, new_us_101, physical_key,
 };
 use kikyo_core::{Key, Layout, Timing};
 use serde_json::{Value, json};
@@ -27,6 +27,7 @@ pub(crate) struct Planes {
     pub character_keys: std::collections::BTreeSet<Key>,
     pub virtual_thumbs: std::collections::BTreeSet<Key>,
     pub pinky_shifts: Vec<Thumb>,
+    pub ime_keys: BTreeMap<Key, KeySpec>,
 }
 
 pub(crate) struct Thumb {
@@ -679,6 +680,15 @@ impl Snapshot {
                 thumb.plane = thumb.plane.as_ref().map(add_chords).transpose()?;
             }
         }
+        let ime_keys: BTreeMap<_, _> = document
+            .function_swaps
+            .iter()
+            .filter_map(|swap| match swap.to {
+                FunctionTarget::ImeOn => Some((swap.from, KeySpec::ImeOn)),
+                FunctionTarget::ImeOff => Some((swap.from, KeySpec::ImeOff)),
+                _ => None,
+            })
+            .collect();
         let mut pinky_shifts = Vec::new();
         let pinky_section = if uses_kana {
             "かな小指シフト"
@@ -688,7 +698,10 @@ impl Snapshot {
         if document.section(pinky_section).is_some() {
             for scan in [0x2a, 0x36] {
                 let key = physical_key(scan, false);
-                if !virtual_thumbs.contains(&key) && !thumbs.iter().any(|thumb| thumb.key == key) {
+                if !virtual_thumbs.contains(&key)
+                    && !ime_keys.contains_key(&key)
+                    && !thumbs.iter().any(|thumb| thumb.key == key)
+                {
                     pinky_shifts.push(Thumb {
                         key,
                         mode: ThumbMode::Held,
@@ -718,6 +731,7 @@ impl Snapshot {
             character_keys: map.matrix_keys().collect(),
             virtual_thumbs,
             pinky_shifts,
+            ime_keys,
         })
     }
 }
@@ -886,6 +900,7 @@ impl Planes {
             character_keys: Default::default(),
             virtual_thumbs: Default::default(),
             pinky_shifts: Vec::new(),
+            ime_keys: BTreeMap::new(),
         }
     }
 }

@@ -3,6 +3,7 @@
 import argparse
 import platform
 import plistlib
+import re
 from pathlib import Path
 import shutil
 import struct
@@ -10,6 +11,14 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def package_version():
+    manifest = (ROOT / "crates/kikyo/Cargo.toml").read_text(encoding="utf-8")
+    match = re.search(r'^version\s*=\s*"([^"]+)"', manifest, re.MULTILINE)
+    if not match:
+        raise ValueError("Expected package version in crates/kikyo/Cargo.toml")
+    return match.group(1)
 
 
 def mac_icon():
@@ -63,6 +72,7 @@ def main():
             resources = contents / "Resources"
             resources.mkdir()
             (resources / "Kikyo2.icns").write_bytes(mac_icon())
+            version = package_version()
             with (contents / "Info.plist").open("wb") as plist:
                 plistlib.dump({
                     "CFBundleExecutable": executable,
@@ -71,6 +81,8 @@ def main():
                     "CFBundleName": "Kikyo2",
                     "CFBundlePackageType": "APPL",
                     "CFBundleInfoDictionaryVersion": "6.0",
+                    "CFBundleShortVersionString": version,
+                    "CFBundleVersion": version,
                     "LSUIElement": True,
                 }, plist)
         assets = (ROOT / "scripts/release-assets.txt").read_text(encoding="utf-8")

@@ -4,13 +4,14 @@
 
 # Kikyo2
 
-**高速な新下駄の連打から、薙刀式の三打鍵・連続シフトまで。<br />配列ごとの打鍵感で使える、Rust 製の次世代日本語キーボード配列エミュレータ。**
+**クロスプラットフォーム対応、Rust 製の次世代日本語キーボード配列エミュレータ。**
 
 <p>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024%20Edition-4F46E5?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-181C32?style=for-the-badge&logo=windows&logoColor=white" alt="Platform: Windows | macOS" />
   <img src="https://img.shields.io/badge/Engine-%C2%B5s--Precision%20Chord%20Core-6366F1?style=for-the-badge" alt="Microsecond Precision Core" />
   <img src="https://img.shields.io/badge/Formats-.kky%20%7C%20.yab%20%7C%20.bnz-059669?style=for-the-badge" alt="Supported Formats" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=for-the-badge" alt="License: MIT" /></a>
 </p>
 
 <p>
@@ -32,7 +33,7 @@
 物理キーの押下・離鍵をマイクロ秒精度の単調時刻で追跡し、**配列に実在する定義だけ**を候補として探索することで、高速ロールオーバーでの誤結合や意図した同時打鍵の誤分解を抑えます。
 
 > [!NOTE]
-> 現在 v0.1 として開発中です。Windows の Release ビルドおよび自動テスト・設定画面・常駐動作を確認済みです。macOS 版は Apple Silicon / Intel 両アーキテクチャでの静的検査まで実施しており、実機での権限・IME・配布検証を予定しています。
+> 現在 v0.1.1 として開発中です。Windows の Release ビルドおよび自動テスト・設定画面・常駐動作を確認済みです。macOS 版は Apple Silicon / Intel 両アーキテクチャでの静的検査まで実施しており、実機での権限・IME・配布検証を予定しています。
 
 ---
 
@@ -339,6 +340,13 @@ python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inn
 | [配布試作](doc/DISTRIBUTION.md) | ポータブル ZIP・macOS `.app`・Windows インストーラーのビルド手順 |
 | [旧版との機能対応表](doc/FEATURE-PARITY.md) | 旧 Kikyo (`68d16ee`) との機能比較と最新の検証記録 |
 | [実装計画](doc/IMPLEMENTATION-PLAN.md) | 開発フェーズ、進捗状況、リリース判定条件 |
+
+---
+
+## ライセンス
+
+Kikyo2 は [MIT License](LICENSE) の下で公開されています（Copyright (c) 2026 forestail）。
+使用しているサードパーティライブラリのライセンス情報および著作権通知は、設定画面の **「桔梗について」** から確認できます。
 
 ---
 

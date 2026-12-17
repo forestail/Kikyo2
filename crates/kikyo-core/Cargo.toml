@@ -1,7 +1,10 @@
 [package]
 name = "kikyo-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
+authors = ["forestail"]
+license = "MIT"
+repository = "https://github.com/forestail/Kikyo2"
 
 [dependencies]
 encoding_rs = "0.8.44"

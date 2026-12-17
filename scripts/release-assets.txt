@@ -1,3 +1,4 @@
+LICENSE
 layout/NICOLA.yab
 layout/NICOLA配列.kky
 layout/Tomisuke配列.kky

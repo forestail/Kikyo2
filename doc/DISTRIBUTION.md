@@ -6,9 +6,9 @@ Rust と Python 3 をインストールした Windows または macOS で、リ�
 python scripts/package_release.py
 ```
 
-`artifacts/distribution` に現行ホスト向けの ZIP を出力する。Windows ではポータブル EXE、macOS では `Kikyo2.app` を収める。配列、キーマップ、文書も同梱する。
+`artifacts/distribution` に現行ホスト向けの ZIP を出力する。Windows ではポータブル EXE、macOS では `Kikyo2.app` を収める。配列、キーマップ、ライセンス（`LICENSE`）、文書も同梱する。
 
-アプリのバージョンは実行ファイルに `--version` を付けて確認できる。0.1 の Cargo パッケージバージョンは `0.1.0`。
+アプリのバージョンは実行ファイルに `--version` を付けて確認できる。現在のバージョンは `0.1.1`（Cargo パッケージ、Windows のバージョン情報リソース、インストーラー、macOS の `Info.plist` で共通）。
 
 Windows では ZIP を展開し、PowerShell で `.\kikyo2.exe --help` を実行する。設定ファイルを使う場合はそのパスを引数に渡す。配列を変更する場合やログイン時起動を登録する場合は、[OS 別の操作手順](PLATFORM-INPUT.md)を参照する。
 

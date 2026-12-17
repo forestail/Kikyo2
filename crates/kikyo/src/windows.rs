@@ -19,6 +19,7 @@ use windows_sys::Win32::System::{Console::*, LibraryLoader::*};
 use windows_sys::Win32::UI::{Input::Ime::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*};
 
 const INJECTED_BY_KIKYO: usize = 0x4B49_4B32;
+const INJECTED_BATCH_END: usize = 0x4B49_3245;
 const WM_STOP: u32 = WM_APP + 1;
 const WM_INPUT_READY: u32 = WM_APP + 2;
 const WM_SET_ENABLED: u32 = WM_APP + 3;
@@ -248,6 +249,11 @@ enum Output {
     Tap { vk: u16, scan: u16, extended: bool },
 }
 
+struct DeferredKey {
+    generation: u64,
+    native_repeat: bool,
+}
+
 struct Runtime {
     has_layout: bool,
     start: Instant,
@@ -261,8 +267,10 @@ struct Runtime {
     pressed: BTreeSet<Key>,
     virtual_thumbs: BTreeSet<Key>,
     captured_modifiers: BTreeSet<Key>,
-    deferred: BTreeMap<Key, u64>,
+    deferred: BTreeMap<Key, DeferredKey>,
+    native_editing: BTreeSet<Key>,
     out: Vec<Output>,
+    batches_in_flight: usize,
 }
 
 impl Runtime {
@@ -285,7 +293,9 @@ impl Runtime {
             settings,
             pressed: BTreeSet::new(),
             deferred: BTreeMap::new(),
+            native_editing: BTreeSet::new(),
             out: Vec::new(),
+            batches_in_flight: 0,
         }
     }
 
@@ -382,6 +392,19 @@ impl Runtime {
             || (event.flags & LLKHF_ALTDOWN != 0 && !alt_routed)
             || self.shortcuts_held(candidate.then_some(key));
         self.update_context(shortcut);
+        self.route_key(vk, scan, extended, up, shortcut, candidate)
+    }
+
+    fn route_key(
+        &mut self,
+        vk: u16,
+        scan: u16,
+        extended: bool,
+        up: bool,
+        shortcut: bool,
+        candidate: bool,
+    ) -> bool {
+        let key = physical_key(scan, extended);
         let input = if up {
             self.pressed.remove(&key);
             Input::Up(key)
@@ -390,19 +413,34 @@ impl Runtime {
         } else {
             Input::Repeat(key)
         };
-        if let Some(generation) = self.deferred.get(&key).copied() {
+        if self.native_editing.contains(&key) {
+            if up {
+                self.native_editing.remove(&key);
+            }
+            return false;
+        }
+        if let Some(deferred) = self.deferred.get(&key) {
             if up {
                 self.deferred.remove(&key);
-            } else if generation == self.context.generation
+            } else if deferred.generation == self.context.generation
                 && !self.typing.suppress_unassigned_repeat(input, self.context)
             {
+                if deferred.native_repeat {
+                    // The first tap preserves ordering. Once sent, the next
+                    // physical repeat starts a native hold through key-up.
+                    if self.out.is_empty() && self.batches_in_flight == 0 {
+                        self.deferred.remove(&key);
+                        self.native_editing.insert(key);
+                        return false;
+                    }
+                    return true;
+                }
                 self.out.push(Output::Tap { vk, scan, extended });
             }
             return true;
         }
         let intercepted = self.step(input);
-        if already_captured && up {
-            self.captured_modifiers.remove(&key);
+        if up && self.captured_modifiers.remove(&key) {
             return true;
         }
         // Keep the physical Shift visible for undefined cells and OS shortcuts.
@@ -423,31 +461,35 @@ impl Runtime {
         }
         // Flush pending letters before a physical editing key. If any output is
         // waiting, replay this down in the same SendInput batch after that output.
-        let editing = matches!(
+        let native_editing = matches!(
             vk,
-            VK_RETURN
-                | VK_SPACE
-                | VK_BACK
-                | VK_DELETE
-                | VK_LEFT
-                | VK_RIGHT
-                | VK_UP
-                | VK_DOWN
-                | VK_TAB
+            VK_RETURN | VK_BACK | VK_DELETE | VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN
         );
-        if !up && editing {
+        let always_defer = matches!(vk, VK_SPACE | VK_TAB);
+        if !up && (native_editing || always_defer) {
             self.step(Input::Boundary);
         }
         if matches!(input, Input::Down(_))
-            && (self.context.enabled && editing || !self.out.is_empty())
+            && (self.context.enabled && always_defer
+                || !self.out.is_empty()
+                || native_editing && self.batches_in_flight != 0)
             && !shortcut
             && !matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
         {
             // Replaying a complete tap avoids leaving a synthesized key held
             // if the target changes before the physical Up.
             self.out.push(Output::Tap { vk, scan, extended });
-            self.deferred.insert(key, self.context.generation);
+            self.deferred.insert(
+                key,
+                DeferredKey {
+                    generation: self.context.generation,
+                    native_repeat: native_editing,
+                },
+            );
             return true;
+        }
+        if native_editing && matches!(input, Input::Down(_)) {
+            self.native_editing.insert(key);
         }
         false
     }
@@ -470,7 +512,13 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
     {
         // WH_KEYBOARD_LL supplies a KBDLLHOOKSTRUCT for these messages.
         let event = unsafe { &*(lp as *const KBDLLHOOKSTRUCT) };
-        if recognize_event(event) {
+        if event.dwExtraInfo == INJECTED_BATCH_END && event.flags & LLKHF_INJECTED != 0 {
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().as_mut() {
+                    state.batches_in_flight = state.batches_in_flight.saturating_sub(1);
+                }
+            });
+        } else if recognize_event(event) {
             let up = matches!(wp as u32, WM_KEYUP | WM_SYSKEYUP);
             let (intercepted, ready) = STATE.with(|slot| {
                 slot.borrow_mut().as_mut().map_or((false, false), |state| {
@@ -585,6 +633,10 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
         return Ok(());
     }
     if target == Focus::current() {
+        // SendInput enqueues events. Keep native editing keys behind the batch
+        // until its last event reaches the hook, even with an empty out queue.
+        batch.last_mut().unwrap().Anonymous.ki.dwExtraInfo = INJECTED_BATCH_END;
+        STATE.with(|slot| slot.borrow_mut().as_mut().unwrap().batches_in_flight += 1);
         let count = unsafe {
             SendInput(
                 batch.len() as u32,
@@ -1036,6 +1088,68 @@ mod tests {
     }
 
     #[test]
+    fn editing_keys_pass_through_or_follow_pending_letters_without_queued_repeats() {
+        let focus = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: 3,
+        };
+        for (vk, scan, extended) in [
+            (VK_RETURN, 0x1c, false),
+            (VK_RETURN, 0x1c, true),
+            (VK_BACK, 0x0e, false),
+            (VK_DELETE, 0x53, true),
+            (VK_LEFT, 0x4b, true),
+            (VK_RIGHT, 0x4d, true),
+            (VK_UP, 0x48, true),
+            (VK_DOWN, 0x50, true),
+        ] {
+            let mut state = test_runtime(Settings::parse("ime=always").unwrap());
+            state.apply_context(focus, ForegroundSample::default(), false);
+            let edit =
+                |state: &mut Runtime, up| state.route_key(vk, scan, extended, up, false, false);
+            assert!(!edit(&mut state, false));
+            for _ in 0..32 {
+                assert!(!edit(&mut state, false));
+            }
+            assert!(!edit(&mut state, true));
+            assert!(state.out.is_empty());
+
+            for release_before_send in [true, false] {
+                // Hold A so the edit key must flush and follow its output.
+                assert!(state.route_key(u16::from(b'A'), 0x1e, false, false, false, false));
+                assert!(state.out.is_empty());
+                assert!(edit(&mut state, false));
+                for _ in 0..32 {
+                    assert!(edit(&mut state, false));
+                }
+                assert!(state.route_key(u16::from(b'A'), 0x1e, false, true, false, false));
+                if release_before_send {
+                    assert!(edit(&mut state, true));
+                }
+                let output = mem::take(&mut state.out);
+                assert!(matches!(
+                    output.as_slice(),
+                    [Output::Sequence(_), Output::Tap { vk: queued, .. }] if *queued == vk
+                ));
+                if !release_before_send {
+                    state.batches_in_flight = 1;
+                    assert!(edit(&mut state, false));
+                    assert!(state.out.is_empty());
+                    state.batches_in_flight = 0;
+                    for _ in 0..32 {
+                        assert!(!edit(&mut state, false));
+                    }
+                    assert!(!edit(&mut state, true));
+                }
+                assert!(state.out.is_empty());
+                assert!(state.deferred.is_empty());
+                assert!(state.native_editing.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn settings_compile_each_bundled_profile_before_hook_installation() {
         for (name, has_space_plane) in [
             ("shingeta", false),
@@ -1177,6 +1291,22 @@ mod tests {
                     0,
                     &[(0x1e, true), (0x18, true), (0x1c, false), (0x1c, true)],
                 ),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_repeats_backspace_after_shingeta_output() {
+        check_native_edit(
+            "profile=shingeta\nime=always",
+            "ri",
+            &[
+                (10, &[(0x1e, false), (0x18, false)]), // A O
+                (900, &[(0x1e, true), (0x18, true), (0x0e, false)]),
+                (200, &[(0x0e, false)]),
+                (200, &[(0x0e, false)]),
+                (700, &[(0x0e, true)]),
             ],
         );
     }

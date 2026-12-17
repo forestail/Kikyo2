@@ -425,6 +425,35 @@ fn choose_definition(parent: Option<&tao::window::Window>, save: bool) -> Result
     })
 }
 
+#[cfg(windows)]
+fn open_external_url(url: &str) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = "open\0".encode_utf16().collect();
+    let target: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if (result as isize) <= 32 {
+        return Err("URL を既定のブラウザーで開けませんでした。".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_external_url(url: &str) -> Result<()> {
+    Command::new("open").arg(url).spawn()?;
+    Ok(())
+}
+
 fn handle(
     path: &Path,
     original: &mut String,
@@ -433,6 +462,17 @@ fn handle(
 ) -> Result<Value> {
     let request: Value = serde_json::from_str(message)?;
     let op = request["op"].as_str().ok_or("missing operation")?;
+    if op == "about" {
+        return Ok(json!({"about": crate::about::info()}));
+    }
+    if op == "open-url" {
+        let url = request["url"].as_str().ok_or("URL が指定されていません")?;
+        if !crate::about::is_allowed_url(url) {
+            return Err("許可されていない URL です。".into());
+        }
+        open_external_url(url)?;
+        return Ok(json!({"openedUrl": url}));
+    }
     if op.starts_with("statistics-") {
         return Ok(crate::telemetry::settings(path, op)?);
     }
@@ -715,6 +755,40 @@ mod tests {
         fs::remove_file(target).unwrap();
         fs::remove_dir(dir).unwrap();
     }
+    #[test]
+    fn about_handler_returns_metadata_and_rejects_unlisted_urls() {
+        let mut original = String::new();
+        let response = handle(
+            Path::new("settings.ini"),
+            &mut original,
+            r#"{"op":"about"}"#,
+            None,
+        )
+        .unwrap();
+        assert_eq!(response["about"]["version"], "0.1.1");
+        assert_eq!(response["about"]["license"], "MIT");
+        assert_eq!(response["about"]["author"], "forestail");
+        assert!(
+            response["about"]["libraries"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        );
+        assert!(
+            response["about"]["notices"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty())
+        );
+        assert!(
+            handle(
+                Path::new("settings.ini"),
+                &mut original,
+                r#"{"op":"open-url","url":"https://example.com"}"#,
+                None,
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn preview_reset_and_conflict_do_not_overwrite_settings() {
         let dir = std::env::temp_dir().join(format!(

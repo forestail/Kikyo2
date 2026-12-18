@@ -57,6 +57,10 @@ Windows の Release 版で `--show-effective` を実行し、同じ配列の登�
 
 常駐の二重起動を防止する。Windows の Release 版で、1件目の常駐中は2件目がエラーで終了し、ヘルプと設定移行は実行できることを確認した。試験用の常駐プロセスを強制終了した後も再起動できた。macOS は Apple Silicon・Intel 向けの静的検査まで。現在の Windows 版は二重起動時に常駐側の設定を開く。
 
+旧 Kikyo が起動中に Kikyo2 の常駐または単独の設定画面を起動すると、「旧バージョンが起動中のため実行できません」と表示して終了する。Windows は実行ファイル名 `kikyo.exe`、macOS はバンドル ID `com.forestail.kikyo` またはバンドル名 `Kikyo.app` で判定する。ファイル名とバンドル名の照合では英字の大文字・小文字を区別しない。ヘルプ、バージョン表示、旧設定の移行などの CLI 機能は利用できる。
+
+Windows の Release 版で `KiKyO.exe` という試験用プロセスを起動し、ダイアログの文言、閉じた後の終了コード 1、検出中のバージョン表示、試験用プロセス終了後の常駐起動を確認した。macOS は Apple Silicon・Intel のコンパイルチェックまでで、実機の警告表示と起動拒否は未確認。
+
 共有入力処理の固定打鍵で、左右の保持面を順に切り替えて元に戻ること、親指単打とリピート、配列切替をまたぐ離鍵、割当あり／なしの文字キーリピートを確認した。前置、親指の時間判定、同時打鍵モードの親指リピートは、固定打鍵と Windows の外部配列を使った実ウィンドウ試験で確認した。拡張仮想キーは旧版の左 Alt の割当を読み取り、Windows の外部配列で左 Alt の保持を確認した。macOS の Option・Control・Command・Shift は、左右を個別に拡張親指枠の起点として指定できる。Windows の自動テストで左右 Option のフラグ処理を確認し、macOS の配列切替と離鍵のテストは両 CPU 向けの静的検査に含めた。macOS の Event Tap、IME と実打鍵は未検証。
 
 Windows の標準編集欄で、低レベルフックから新下駄と薙刀式の文字列、Enter、親指 Space 面と単打が届くことを確認した。実行ファイル・クラス・タイトルの除外を設定でき、タイトル除外は実際の入力透過まで確認した。実機試験では合成打鍵を使い、IME を外した。macOS は Event Tap と入力ソースの試作を実装し、アプリの除外はバンドル ID、ウィンドウの除外はタイトルを使う。除外の管理画面を追加した。macOS の実機試験、Windows のネイティブ TSF API、その他の修飾面の動的切替は残っている。 [OS アダプターと検証](PLATFORM-INPUT.md)
@@ -144,3 +148,9 @@ Windows Release で、利用者が実際の日本語 IME とメモ帳で新下�
 設定画面の「同時打鍵」ページで、判定方式が「重なり率」（`overlap_min_percent`）および「先押し比較」（`lead_max_percent`）のとき、従来の数値入力に加えて 0–100% のスライダー UI を併設した。スライダーと数値入力のどちらを変更しても相互に値が同期し、設定 INI の上書き値および未保存状態へ反映される。「定義ファイルに従う」選択時は双方とも無効化され、「固定時間」では従来の数値入力のみを表示する。
 
 ヘッドレス Chrome のモック IPC 試験で、重なり率・先押し比較の双方向同期、境界値（0 / 100）、空欄・範囲外入力時の挙動、固定時間での非表示、定義ファイル追従時の無効化、および描画スクリーンショットを確認した。あわせて `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets`、`kikyo-core` 全テスト 23 件、`kikyo2` の `settings::tests`（既存のバージョン固定アサーション 1 件を除く 3 件成功）、Windows Release ビルドを確認した。実 WebView（Windows WebView2 / macOS WKWebView）上での対話操作確認は未実施。
+
+### トレイアイコンの有効・一時停止状態表示（2026-12-18）
+
+変換の有効・一時停止状態がタスクトレイ／メニューバーから一目で分かるよう、無効状態用のマルチサイズ ICO（`crates/kikyo/assets/kikyo2-disabled.ico`、グレースケール化した桔梗＋一時停止バッジ）を追加した。Windows は実行ファイルのリソース ID `101`（有効）／`102`（一時停止中）を `SM_CXSMICON`×`SM_CYSMICON` で読み込み、起動時・トレイメニュー・設定画面・管理ショートカットによる切替時および Explorer 再起動時に通知領域のアイコンとツールチップを更新する。macOS もメニューバーのアイコンとツールチップを起動時と切替時に同期更新する。
+
+自動検証で `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`kikyo-core` 全テスト 23 件、`kikyo2` の通常テスト 53 件（新設の `windows_tray::tests::tray_icon_and_tooltip_reflect_enabled_state` および拡張した `settings::tests::bundled_registrations_and_icon_load` を含む。サンドボックスのレジストリアクセス制限に伴う 2 件および対話デスクトップ用 ignored 15 件を除く）、Windows Release ビルドと PE リソース `101`／`102` の `LoadImageW` 読込確認（16/20/24/32 px）、および macOS（`aarch64-apple-darwin` / `x86_64-apple-darwin`）の `DOCS_RS=1 cargo check` を確認した。Windows 通知領域および macOS メニューバー上での実機目視・操作確認は未実施。

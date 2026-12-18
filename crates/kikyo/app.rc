@@ -1,4 +1,5 @@
 101 ICON "assets/kikyo2.ico"
+102 ICON "assets/kikyo2-disabled.ico"
 
 1 VERSIONINFO
 FILEVERSION 0,1,3,0

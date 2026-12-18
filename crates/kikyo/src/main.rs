@@ -6,6 +6,8 @@ mod about;
 mod diagnostic;
 #[cfg(any(windows, target_os = "macos"))]
 mod legacy_migration;
+#[cfg(any(windows, target_os = "macos"))]
+mod legacy_startup;
 #[cfg(all(test, not(target_os = "macos")))]
 #[path = "macos/keys.rs"]
 mod mac_key_tests;
@@ -50,6 +52,9 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     if resident || command.as_deref() == Some(std::ffi::OsStr::new("--settings")) {
+        if !resident && let Err(error) = legacy_startup::check() {
+            return exit_status(Err(error.into()));
+        }
         let result = args
             .next()
             .map(|p| Ok(p.into()))

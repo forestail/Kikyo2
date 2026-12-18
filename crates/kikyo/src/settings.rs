@@ -142,6 +142,10 @@ impl Drop for Panel {
 pub fn icon() -> Result<image::RgbaImage> {
     Ok(image::load_from_memory(include_bytes!("../assets/kikyo2.ico"))?.into_rgba8())
 }
+#[cfg(any(target_os = "macos", test))]
+pub fn disabled_icon() -> Result<image::RgbaImage> {
+    Ok(image::load_from_memory(include_bytes!("../assets/kikyo2-disabled.ico"))?.into_rgba8())
+}
 fn selection(text: &str) -> Result<crate::profile::Selection> {
     #[cfg(target_os = "macos")]
     use crate::macos::parse_selection;
@@ -751,7 +755,11 @@ mod tests {
 
     #[test]
     fn bundled_registrations_and_icon_load() {
-        assert!(icon().unwrap().width() >= 32);
+        let enabled = icon().unwrap();
+        let disabled = disabled_icon().unwrap();
+        assert!(enabled.width() >= 32);
+        assert_eq!(enabled.dimensions(), disabled.dimensions());
+        assert_ne!(enabled.as_raw(), disabled.as_raw());
         for id in ["shingeta", "kana", "horizontal", "vertical"] {
             let text =
                 DEFAULT.replacen("active-layout=shingeta", &format!("active-layout={id}"), 1);

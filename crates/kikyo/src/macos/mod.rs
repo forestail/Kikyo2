@@ -676,6 +676,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Err("enable Kikyo2 under Accessibility and Input Monitoring in System Settings, then restart".into());
     }
+    crate::legacy_startup::check()?;
     let (config, path) = match args.as_slice() {
         [] => {
             let path = crate::settings::default_path()?;

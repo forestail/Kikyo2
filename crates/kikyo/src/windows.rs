@@ -821,6 +821,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         );
         return Ok(());
     }
+    crate::legacy_startup::check()?;
     let (config, path) = match args.as_slice() {
         [] => {
             let path = crate::settings::default_path()?;

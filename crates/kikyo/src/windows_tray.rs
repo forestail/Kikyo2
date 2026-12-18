@@ -25,6 +25,8 @@ pub fn activate() -> bool {
         !hwnd.is_null() && PostMessageW(hwnd, WM_COMMAND, SETTINGS, 0) != 0
     }
 }
+const ICON_ENABLED: usize = 101;
+const ICON_DISABLED: usize = 102;
 const EXIT: usize = 2;
 const RELOAD_LAYOUT: usize = 3;
 const FIRST_LAYOUT: usize = 6;
@@ -172,6 +174,19 @@ fn create_window() -> io::Result<HWND> {
     }
 }
 
+unsafe fn load_tray_icon(enabled: bool) -> HICON {
+    let id = if enabled { ICON_ENABLED } else { ICON_DISABLED } as *const u16;
+    let module = unsafe { GetModuleHandleW(null_mut()) };
+    let cx = unsafe { GetSystemMetrics(SM_CXSMICON) };
+    let cy = unsafe { GetSystemMetrics(SM_CYSMICON) };
+    let handle = unsafe { LoadImageW(module, id, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR | LR_SHARED) };
+    if !handle.is_null() {
+        handle as HICON
+    } else {
+        unsafe { LoadIconW(module, id) }
+    }
+}
+
 unsafe fn icon(hwnd: HWND, enabled: bool) -> NOTIFYICONDATAW {
     let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
     data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -179,7 +194,7 @@ unsafe fn icon(hwnd: HWND, enabled: bool) -> NOTIFYICONDATAW {
     data.uID = 1;
     data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
     data.uCallbackMessage = CALLBACK;
-    data.hIcon = unsafe { LoadIconW(GetModuleHandleW(null_mut()), 101usize as *const u16) };
+    data.hIcon = unsafe { load_tray_icon(enabled) };
     let tip = if enabled {
         "Kikyo2"
     } else {
@@ -377,6 +392,26 @@ mod tests {
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+
+    #[test]
+    fn tray_icon_and_tooltip_reflect_enabled_state() {
+        let enabled = unsafe { icon(null_mut(), true) };
+        let disabled = unsafe { icon(null_mut(), false) };
+        assert!(!enabled.hIcon.is_null());
+        assert!(!disabled.hIcon.is_null());
+        assert_ne!(enabled.hIcon, disabled.hIcon);
+
+        let tip = |data: &NOTIFYICONDATAW| {
+            let len = data
+                .szTip
+                .iter()
+                .position(|&unit| unit == 0)
+                .unwrap_or(data.szTip.len());
+            String::from_utf16_lossy(&data.szTip[..len])
+        };
+        assert_eq!(tip(&enabled), "Kikyo2");
+        assert_eq!(tip(&disabled), "Kikyo2 ・ 一時停止中");
+    }
 
     #[test]
     #[ignore = "requires the Windows notification area"]

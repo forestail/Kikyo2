@@ -158,11 +158,31 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
         &PredefinedMenuItem::separator(),
         &exit,
     ])?;
-    let img = image::imageops::thumbnail(&crate::settings::icon()?, 18, 18);
-    let (w, h) = img.dimensions();
+    let tooltip = |on| {
+        if on {
+            "Kikyo2"
+        } else {
+            "Kikyo2 ・ 一時停止中"
+        }
+    };
+    let load_icon = |img: image::RgbaImage| -> Result<Icon, Box<dyn std::error::Error>> {
+        let img = image::imageops::thumbnail(&img, 18, 18);
+        let (w, h) = img.dimensions();
+        Ok(Icon::from_rgba(img.into_raw(), w, h)?)
+    };
+    let enabled_icon = load_icon(crate::settings::icon()?)?;
+    let disabled_icon = load_icon(crate::settings::disabled_icon()?)?;
+    let status_icon = move |on| {
+        if on {
+            enabled_icon.clone()
+        } else {
+            disabled_icon.clone()
+        }
+    };
     let tray = TrayIconBuilder::new()
         .with_menu(Box::new(menu.clone()))
-        .with_icon(Icon::from_rgba(img.into_raw(), w, h)?)
+        .with_icon(status_icon(enabled))
+        .with_tooltip(tooltip(enabled))
         .build()?;
     let mut panel = Some(crate::settings::Panel::new(path.clone()));
     let mut current_enabled = enabled;
@@ -247,6 +267,12 @@ pub fn run(path: PathBuf, enabled: bool) -> Result<(), Box<dyn std::error::Error
                 EventCommand::Enabled(next) => {
                     current_enabled = next;
                     toggle.set_text(label(next));
+                    if let Err(error) = tray.set_icon(Some(status_icon(next))) {
+                        eprintln!("Kikyo2 tray icon: {error}");
+                    }
+                    if let Err(error) = tray.set_tooltip(Some(tooltip(next))) {
+                        eprintln!("Kikyo2 tray tooltip: {error}");
+                    }
                     if let Some(p) = &mut panel {
                         p.set_enabled(next);
                     }

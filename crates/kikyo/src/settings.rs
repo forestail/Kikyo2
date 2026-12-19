@@ -831,7 +831,7 @@ mod tests {
         .unwrap();
         assert_eq!(response["about"]["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(response["about"]["license"], "MIT");
-        assert_eq!(response["about"]["author"], "forestail");
+        assert_eq!(response["about"]["author"], "forestailjp@gmail.com");
         assert!(
             response["about"]["libraries"]
                 .as_array()

@@ -2755,6 +2755,163 @@
       line-height: 1.5;
     }
 
+    /* Timing Page Compact Rhythm & Judgment Diagram */
+    .timing-page .page-header {
+      margin-bottom: 12px;
+    }
+
+    .timing-page .summary-strip {
+      padding: 8px 14px;
+      margin-bottom: 12px;
+    }
+
+    .timing-page .card {
+      margin-bottom: 12px;
+    }
+
+    .timing-page .setting-row {
+      padding: 10px 0;
+    }
+
+    .timing-page .card-footer {
+      padding: 9px 20px;
+    }
+
+    .timing-diagram-card .card-header {
+      padding: 10px 18px;
+    }
+
+    .timing-diagram-head-badges {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .timing-diagram-body {
+      padding: 11px 18px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .timing-diagram-stage {
+      background: linear-gradient(180deg, #fafbfe 0%, #f5f7fc 100%);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 6px 10px 4px;
+    }
+
+    .timing-diagram-svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-height: 190px;
+      user-select: none;
+      overflow: visible;
+    }
+
+    .timing-diagram-svg text {
+      font-family: var(--font-sans);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .timing-diagram-svg .td-mono {
+      font-family: var(--font-mono);
+    }
+
+    .timing-diagram-svg .td-halo {
+      paint-order: stroke;
+      stroke: #f8fafe;
+      stroke-width: 4px;
+      stroke-linejoin: round;
+    }
+
+    .timing-diagram-info {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+
+    .timing-diagram-box {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 7px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .timing-diagram-box-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.03em;
+    }
+
+    .timing-diagram-formula {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      line-height: 1.5;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .td-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.45;
+    }
+
+    .td-chip-accent {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      border: 1px solid var(--accent-border);
+    }
+
+    .td-chip-success {
+      background: var(--success-soft);
+      color: var(--success);
+      border: 1px solid var(--success-border);
+    }
+
+    .td-chip-neutral {
+      background: #eef1f8;
+      color: var(--text-secondary);
+      border: 1px solid var(--border);
+    }
+
+    .timing-diagram-text {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+      margin: 0;
+    }
+
+    .timing-diagram-footnote {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      line-height: 1.45;
+      margin: 0;
+    }
+
+    .timing-diagram-footnote.is-warning {
+      color: var(--warning);
+      background: var(--warning-soft);
+      border: 1px solid var(--warning-border);
+      border-radius: var(--radius-sm);
+      padding: 6px 10px;
+    }
+
     /* Responsive */
     @media (max-width: 860px) {
       .thumb-grid {
@@ -2764,6 +2921,9 @@
         grid-template-columns: 1fr;
       }
       .form-grid {
+        grid-template-columns: 1fr;
+      }
+      .timing-diagram-info {
         grid-template-columns: 1fr;
       }
     }
@@ -3434,8 +3594,8 @@
 
     const params = {
       fixed: {
-        max_skew_ms: ["押下差の上限（ms）", 25],
-        min_overlap_ms: ["最小の重なり（ms）", 5],
+        max_skew_ms: ["押下差の上限（ms）", 45],
+        min_overlap_ms: ["最小の重なり（ms）", 12],
       },
       overlap: { overlap_min_percent: ["重なり率の下限（%）", 35] },
       lead: { lead_max_percent: ["押下差の割合の上限（%）", 50] },
@@ -5693,12 +5853,798 @@
     }
 
     /* ==================== PAGE: TIMING ==================== */
+    const SVG_NS = "http://www.w3.org/2000/svg";
+
+    function svgEl(parent, tag, attrs = {}, textContent) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (v == null || v === false) continue;
+        node.setAttribute(k, String(v));
+      }
+      if (textContent != null) node.textContent = textContent;
+      if (parent) parent.append(node);
+      return node;
+    }
+
+    function parseTimingInt(raw, { min, max = null, fallback }) {
+      const s = String(raw ?? "").trim();
+      if (!/^\d+$/.test(s)) return { value: fallback, valid: false };
+      const num = Number(s);
+      if (!Number.isSafeInteger(num) || num < min || (max !== null && num > max)) {
+        const clamped = Number.isFinite(num)
+          ? Math.min(max ?? num, Math.max(min, Math.round(num)))
+          : fallback;
+        return { value: clamped, valid: false };
+      }
+      return { value: num, valid: true };
+    }
+
+    function estimateSvgTextWidth(text, fontSize = 11) {
+      let units = 0;
+      for (const ch of String(text)) {
+        units += /[\u0020-\u007e]/.test(ch) ? 0.6 : 1.02;
+      }
+      return Math.ceil(units * fontSize);
+    }
+
+    function drawSvgPill(
+      svg,
+      anchorX,
+      y,
+      label,
+      {
+        bg = "#eef2ff",
+        border = "#c7d2fe",
+        color = "#4338ca",
+        minX = 128,
+        maxX = 694,
+        pointerDir = "up",
+      } = {},
+    ) {
+      const h = 22;
+      const w = Math.max(54, estimateSvgTextWidth(label, 11) + 18);
+      const cx = Math.min(maxX - w / 2, Math.max(minX + w / 2, anchorX));
+      const x = cx - w / 2;
+      if (pointerDir === "up") {
+        const px = Math.min(x + w - 8, Math.max(x + 8, anchorX));
+        svgEl(svg, "polygon", {
+          points: `${px - 5},${y + 1} ${px + 5},${y + 1} ${px},${y - 5}`,
+          fill: border,
+        });
+      }
+      svgEl(svg, "rect", {
+        x,
+        y,
+        width: w,
+        height: h,
+        rx: 11,
+        fill: bg,
+        stroke: border,
+        "stroke-width": 1.2,
+      });
+      svgEl(
+        svg,
+        "text",
+        {
+          x: cx,
+          y: y + 14.5,
+          "text-anchor": "middle",
+          "font-size": 11,
+          "font-weight": 700,
+          fill: color,
+        },
+        label,
+      );
+    }
+
+    function drawSvgBracket(
+      svg,
+      x1,
+      x2,
+      y,
+      {
+        color = "#4f46e5",
+        tickDir = "down",
+        label = "",
+        labelY = y - 8,
+        minX = 128,
+        maxX = 694,
+      } = {},
+    ) {
+      const dy = tickDir === "down" ? 5 : -5;
+      if (x2 - x1 < 4) {
+        svgEl(svg, "line", {
+          x1,
+          y1: y - 3,
+          x2: x1,
+          y2: y + dy,
+          stroke: color,
+          "stroke-width": 1.8,
+          "stroke-linecap": "round",
+        });
+        svgEl(svg, "circle", { cx: x1, cy: y, r: 3, fill: color });
+      } else {
+        svgEl(svg, "path", {
+          d: `M ${x1} ${y + dy} V ${y} H ${x2} V ${y + dy}`,
+          fill: "none",
+          stroke: color,
+          "stroke-width": 1.6,
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        });
+      }
+      if (label) {
+        const w = estimateSvgTextWidth(label, 11.5);
+        const cx = Math.min(maxX - w / 2, Math.max(minX + w / 2, (x1 + x2) / 2));
+        svgEl(
+          svg,
+          "text",
+          {
+            x: cx,
+            y: labelY,
+            "text-anchor": "middle",
+            "font-size": 11.5,
+            "font-weight": 700,
+            fill: color,
+          },
+          label,
+        );
+      }
+    }
+
+    function drawTimingDiagramBase(
+      svg,
+      { keyASub, keyBSub, row3Title, row3Sub, timeAxisLabel },
+    ) {
+      // Track labels (left column)
+      svgEl(svg, "text", { x: 14, y: 65, "font-size": 12.5, "font-weight": 700, fill: "#181c32" }, "キー A");
+      svgEl(svg, "text", { x: 14, y: 78, "font-size": 10.5, fill: "#7c849d" }, keyASub);
+
+      svgEl(svg, "text", { x: 14, y: 99, "font-size": 12.5, "font-weight": 700, fill: "#181c32" }, "キー B");
+      svgEl(svg, "text", { x: 14, y: 112, "font-size": 10.5, fill: "#7c849d" }, keyBSub);
+
+      if (row3Title) {
+        svgEl(svg, "text", { x: 14, y: 132, "font-size": 11.5, "font-weight": 700, fill: "#535b73" }, row3Title);
+        if (row3Sub) {
+          svgEl(svg, "text", { x: 14, y: 145, "font-size": 10, fill: "#7c849d" }, row3Sub);
+        }
+      }
+
+      // Faint track baselines
+      for (const y of [66, 100]) {
+        svgEl(svg, "line", {
+          x1: 126,
+          y1: y,
+          x2: 694,
+          y2: y,
+          stroke: "#e2e6f0",
+          "stroke-width": 1,
+        });
+      }
+
+      // Bottom time axis
+      const axisLabelW = estimateSvgTextWidth(timeAxisLabel, 10.5);
+      const arrowTipX = Math.min(648, 694 - axisLabelW - 10);
+      svgEl(svg, "line", {
+        x1: 126,
+        y1: 190,
+        x2: arrowTipX - 4,
+        y2: 190,
+        stroke: "#cbd2e3",
+        "stroke-width": 1.2,
+      });
+      svgEl(svg, "polygon", {
+        points: `${arrowTipX - 6},186.5 ${arrowTipX + 2},190 ${arrowTipX - 6},193.5`,
+        fill: "#94a3b8",
+      });
+      svgEl(
+        svg,
+        "text",
+        {
+          x: 694,
+          y: 193.5,
+          "text-anchor": "end",
+          "font-size": 10.5,
+          "font-weight": 600,
+          fill: "#7c849d",
+        },
+        timeAxisLabel,
+      );
+    }
+
+    function drawKeyBar(svg, x1, x2, y, h) {
+      const w = Math.max(8, x2 - x1);
+      svgEl(svg, "rect", {
+        x: x1,
+        y,
+        width: w,
+        height: h,
+        rx: 6,
+        fill: "#ffffff",
+        stroke: "#94a3b8",
+        "stroke-width": 1.5,
+      });
+      svgEl(svg, "circle", { cx: x1, cy: y + h / 2, r: 3, fill: "#64748b" });
+      svgEl(svg, "circle", { cx: x1 + w, cy: y + h / 2, r: 3, fill: "#ffffff", stroke: "#64748b", "stroke-width": 1.5 });
+    }
+
+    function renderTimingDiagram(card, mode, values) {
+      card.replaceChildren();
+
+      const header = el(card, "div", { class: "card-header" });
+      const headText = el(header, "div", { class: "card-header-text" });
+      el(headText, "h2", { class: "card-title" }, `判定のしくみ：${modes[mode] || mode}`);
+      const badges = el(header, "div", { class: "timing-diagram-head-badges" });
+
+      const body = el(card, "div", { class: "timing-diagram-body" });
+      const stage = el(body, "div", { class: "timing-diagram-stage" });
+      const svg = svgEl(stage, "svg", {
+        class: "timing-diagram-svg",
+        viewBox: "0 0 710 198",
+        role: "img",
+      });
+
+      const info = el(body, "div", { class: "timing-diagram-info" });
+      const formulaBox = el(info, "div", { class: "timing-diagram-box" });
+      el(formulaBox, "span", { class: "timing-diagram-box-label" }, "成立条件");
+      const formulaEl = el(formulaBox, "div", { class: "timing-diagram-formula" });
+
+      const noteBox = el(info, "div", { class: "timing-diagram-box" });
+      el(noteBox, "span", { class: "timing-diagram-box-label" }, "判定タイミングと調整の目安");
+      const noteEl = el(noteBox, "p", { class: "timing-diagram-text" });
+
+      let warningText = "";
+      let extraFootnote = "";
+
+      if (mode === "overlap") {
+        const parsed = parseTimingInt(values["timing.overlap_min_percent"], {
+          min: 0,
+          max: 100,
+          fallback: params.overlap.overlap_min_percent[1],
+        });
+        const pct = parsed.value;
+        if (!parsed.valid) {
+          warningText = "0〜100 の整数を入力してください（図解は補正値でプレビューしています）。";
+        }
+
+        const examplePct = 50;
+        const pass = examplePct >= pct;
+
+        svg.setAttribute(
+          "aria-label",
+          `重なり率方式の図解。後押しキー B の保持時間に対する共通の重なり時間の割合が ${pct}% 以上で同時打鍵が成立します。`,
+        );
+
+        makeBadge(badges, `重なり率 ≥ ${pct}% で成立`, "accent");
+        makeBadge(
+          badges,
+          `図の例（${examplePct}%）: ${pass ? "同時打鍵" : "単打"}`,
+          pass ? "success" : "danger",
+        );
+
+        drawTimingDiagramBase(svg, {
+          keyASub: "先押し",
+          keyBSub: "後押し",
+          row3Title: "B の保持時間",
+          row3Sub: "分母 = 100%",
+          timeAxisLabel: "時間 →",
+        });
+
+        const xA0 = 148;
+        const xB0 = 288;
+        const xA1 = 448;
+        const xB1 = 608;
+        const bWidth = xB1 - xB0;
+        const xThresh = xB0 + (bWidth * pct) / 100;
+
+        // Vertical guides
+        for (const [gx, dash] of [
+          [xB0, "3 3"],
+          [xA1, "3 3"],
+          [xB1, "3 3"],
+        ]) {
+          svgEl(svg, "line", {
+            x1: gx,
+            y1: 48,
+            x2: gx,
+            y2: 140,
+            stroke: "#cbd2e3",
+            "stroke-width": 1.1,
+            "stroke-dasharray": dash,
+          });
+        }
+
+        // Key bars
+        drawKeyBar(svg, xA0, xA1, 54, 24);
+        drawKeyBar(svg, xB0, xB1, 88, 24);
+
+        // Highlighted overlap region (B↓ .. A↑)
+        svgEl(svg, "rect", {
+          x: xB0,
+          y: 51,
+          width: xA1 - xB0,
+          height: 64,
+          rx: 5,
+          fill: "rgba(79, 70, 229, 0.14)",
+          stroke: "#6366f1",
+          "stroke-width": 1.4,
+        });
+
+        // Top bracket for numerator
+        drawSvgBracket(svg, xB0, xA1, 28, {
+          color: "#4338ca",
+          tickDir: "down",
+          label: `重なり時間（例: ${examplePct}%）`,
+          labelY: 17,
+        });
+
+        // Event labels
+        svgEl(svg, "text", { x: xA0, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#535b73", class: "td-halo" }, "A↓");
+        svgEl(svg, "text", { x: xB0, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#4338ca", class: "td-halo" }, "B↓");
+        svgEl(svg, "text", { x: xA1, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#4338ca", class: "td-halo" }, "A↑");
+        svgEl(svg, "text", { x: xB1, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#535b73", class: "td-halo" }, "B↑（判定）");
+
+        // Percentage ruler aligned to B hold (denominator = 100%)
+        const rY = 122;
+        const rH = 16;
+        svgEl(svg, "rect", {
+          x: xB0,
+          y: rY,
+          width: bWidth,
+          height: rH,
+          rx: 5,
+          fill: "#f1f5f9",
+          stroke: "#cbd2e3",
+          "stroke-width": 1,
+        });
+
+        const failW = Math.max(0, xThresh - xB0);
+        const passW = Math.max(0, xB1 - xThresh);
+        if (failW > 0) {
+          svgEl(svg, "rect", {
+            x: xB0,
+            y: rY,
+            width: failW,
+            height: rH,
+            rx: passW === 0 ? 5 : 4,
+            fill: "#fee2e2",
+          });
+          if (failW >= 52) {
+            svgEl(svg, "text", { x: xB0 + failW / 2, y: rY + 11.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#b91c1c" }, "単打");
+          }
+        }
+        if (passW > 0) {
+          svgEl(svg, "rect", {
+            x: xThresh,
+            y: rY,
+            width: passW,
+            height: rH,
+            rx: failW === 0 ? 5 : 4,
+            fill: "#bbf7d0",
+          });
+          if (passW >= 68) {
+            svgEl(svg, "text", { x: xThresh + passW / 2, y: rY + 11.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#047857" }, "同時打鍵");
+          }
+        }
+
+        // Ruler border overlay for crisp corners
+        svgEl(svg, "rect", {
+          x: xB0,
+          y: rY,
+          width: bWidth,
+          height: rH,
+          rx: 5,
+          fill: "none",
+          stroke: "#94a3b8",
+          "stroke-width": 1,
+        });
+
+        // Ruler ticks
+        svgEl(svg, "text", { x: xB0, y: 150, "text-anchor": "start", "font-size": 10, fill: "#7c849d", class: "td-mono" }, "0%");
+        svgEl(svg, "text", { x: xB1, y: 150, "text-anchor": "end", "font-size": 10, fill: "#7c849d", class: "td-mono" }, "100%");
+
+        // Threshold line + pill
+        svgEl(svg, "line", {
+          x1: xThresh,
+          y1: 48,
+          x2: xThresh,
+          y2: 156,
+          stroke: "#4f46e5",
+          "stroke-width": 2,
+          "stroke-dasharray": "4 3",
+        });
+        svgEl(svg, "circle", { cx: xThresh, cy: rY + rH / 2, r: 4, fill: "#4f46e5", stroke: "#ffffff", "stroke-width": 1.5 });
+        drawSvgPill(svg, xThresh, 161, `設定値: ${pct}% 以上で成立`, {
+          bg: "#eef2ff",
+          border: "#6366f1",
+          color: "#3730a3",
+          pointerDir: "up",
+        });
+
+        // Formula & notes
+        el(formulaEl, "span", { class: "td-chip td-chip-accent" }, "重なり時間");
+        el(formulaEl, "span", {}, "÷");
+        el(formulaEl, "span", { class: "td-chip td-chip-neutral" }, "B の保持時間");
+        el(formulaEl, "span", {}, "≥");
+        el(formulaEl, "span", { class: "td-chip td-chip-success" }, `${pct}%`);
+
+        noteEl.textContent =
+          "B を離した時点（B↑）で判定します。値を下げると同時打鍵になりやすく、上げると単打になりやすくなります。";
+
+        if (pct === 0) {
+          extraFootnote = "※ 0% 設定でも、A と B が同時に押されている正の重なり時間が必要です。三打鍵以上は全キーの共通区間を使います。";
+        } else if (pct === 100) {
+          extraFootnote = "※ 100% 設定では、B を押している間ずっと A が押されている必要があります。三打鍵以上は全キーの共通区間を使います。";
+        } else {
+          extraFootnote = "※ どの値でも正の重なり時間が必要です。三打鍵以上では最初の押下を A、最後の押下を B、重なりは全キーの共通区間として判定します。";
+        }
+      } else if (mode === "lead") {
+        const parsed = parseTimingInt(values["timing.lead_max_percent"], {
+          min: 0,
+          max: 100,
+          fallback: params.lead.lead_max_percent[1],
+        });
+        const pct = parsed.value;
+        if (!parsed.valid) {
+          warningText = "0〜100 の整数を入力してください（図解は補正値でプレビューしています）。";
+        }
+
+        const examplePct = 40;
+        const pass = examplePct <= pct;
+
+        svg.setAttribute(
+          "aria-label",
+          `先押し比較方式の図解。先押しキー A の比較区間に対する押下差の割合が ${pct}% 以下で同時打鍵が成立します。`,
+        );
+
+        makeBadge(badges, `押下差の割合 ≤ ${pct}% で成立`, "accent");
+        makeBadge(
+          badges,
+          `図の例（${examplePct}%）: ${pass ? "同時打鍵" : "単打"}`,
+          pass ? "success" : "danger",
+        );
+
+        drawTimingDiagramBase(svg, {
+          keyASub: "先押し",
+          keyBSub: "後押し",
+          row3Title: "A の比較区間",
+          row3Sub: "分母 = 100%",
+          timeAxisLabel: "時間 →",
+        });
+
+        const xA0 = 148;
+        const xB0 = 276;
+        const xA1 = 468;
+        const xB1 = 626;
+        const spanW = xA1 - xA0;
+        const xThresh = xA0 + (spanW * pct) / 100;
+
+        // Vertical guides
+        for (const gx of [xA0, xB0, xA1]) {
+          svgEl(svg, "line", {
+            x1: gx,
+            y1: 48,
+            x2: gx,
+            y2: 140,
+            stroke: "#cbd2e3",
+            "stroke-width": 1.1,
+            "stroke-dasharray": "3 3",
+          });
+        }
+
+        // Key bars
+        drawKeyBar(svg, xA0, xA1, 54, 24);
+        drawKeyBar(svg, xB0, xB1, 88, 24);
+
+        // Highlighted press-skew region (A↓ .. B↓)
+        svgEl(svg, "rect", {
+          x: xA0,
+          y: 51,
+          width: xB0 - xA0,
+          height: 64,
+          rx: 5,
+          fill: "rgba(79, 70, 229, 0.14)",
+          stroke: "#6366f1",
+          "stroke-width": 1.4,
+        });
+
+        // Subtle overlap indicator between B↓ and A↑
+        svgEl(svg, "rect", {
+          x: xB0 + 1,
+          y: 54,
+          width: xA1 - xB0 - 2,
+          height: 58,
+          rx: 4,
+          fill: "rgba(5, 150, 105, 0.06)",
+          stroke: "none",
+        });
+
+        // Top bracket for numerator (press skew)
+        drawSvgBracket(svg, xA0, xB0, 28, {
+          color: "#4338ca",
+          tickDir: "down",
+          label: `押下差（例: ${examplePct}%）`,
+          labelY: 17,
+        });
+
+        // Event labels
+        svgEl(svg, "text", { x: xA0, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#4338ca", class: "td-halo" }, "A↓");
+        svgEl(svg, "text", { x: xB0, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#4338ca", class: "td-halo" }, "B↓");
+        svgEl(svg, "text", { x: xA1, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#535b73", class: "td-halo" }, "A↑ または 次押下（判定）");
+        svgEl(svg, "text", { x: xB1, y: 46, "text-anchor": "middle", "font-size": 10.5, fill: "#7c849d", class: "td-halo" }, "B↑（割合に影響なし）");
+
+        // Percentage ruler aligned to A comparison window (denominator = 100%)
+        const rY = 122;
+        const rH = 16;
+        svgEl(svg, "rect", {
+          x: xA0,
+          y: rY,
+          width: spanW,
+          height: rH,
+          rx: 5,
+          fill: "#f1f5f9",
+          stroke: "#cbd2e3",
+          "stroke-width": 1,
+        });
+
+        const passW = Math.max(0, xThresh - xA0);
+        const failW = Math.max(0, xA1 - xThresh);
+        if (passW > 0) {
+          svgEl(svg, "rect", {
+            x: xA0,
+            y: rY,
+            width: passW,
+            height: rH,
+            rx: failW === 0 ? 5 : 4,
+            fill: "#bbf7d0",
+          });
+          if (passW >= 68) {
+            svgEl(svg, "text", { x: xA0 + passW / 2, y: rY + 11.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#047857" }, "同時打鍵");
+          }
+        }
+        if (failW > 0) {
+          svgEl(svg, "rect", {
+            x: xThresh,
+            y: rY,
+            width: failW,
+            height: rH,
+            rx: passW === 0 ? 5 : 4,
+            fill: "#fee2e2",
+          });
+          if (failW >= 52) {
+            svgEl(svg, "text", { x: xThresh + failW / 2, y: rY + 11.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#b91c1c" }, "単打");
+          }
+        }
+
+        svgEl(svg, "rect", {
+          x: xA0,
+          y: rY,
+          width: spanW,
+          height: rH,
+          rx: 5,
+          fill: "none",
+          stroke: "#94a3b8",
+          "stroke-width": 1,
+        });
+
+        svgEl(svg, "text", { x: xA0, y: 150, "text-anchor": "start", "font-size": 10, fill: "#7c849d", class: "td-mono" }, "0%");
+        svgEl(svg, "text", { x: xA1, y: 150, "text-anchor": "end", "font-size": 10, fill: "#7c849d", class: "td-mono" }, "100%");
+
+        // Threshold line + pill
+        svgEl(svg, "line", {
+          x1: xThresh,
+          y1: 48,
+          x2: xThresh,
+          y2: 156,
+          stroke: "#4f46e5",
+          "stroke-width": 2,
+          "stroke-dasharray": "4 3",
+        });
+        svgEl(svg, "circle", { cx: xThresh, cy: rY + rH / 2, r: 4, fill: "#4f46e5", stroke: "#ffffff", "stroke-width": 1.5 });
+        drawSvgPill(svg, xThresh, 161, `設定値: ${pct}% 以下で成立`, {
+          bg: "#eef2ff",
+          border: "#6366f1",
+          color: "#3730a3",
+          pointerDir: "up",
+        });
+
+        // Formula & notes
+        el(formulaEl, "span", { class: "td-chip td-chip-accent" }, "押下差 (B↓−A↓)");
+        el(formulaEl, "span", {}, "÷");
+        el(formulaEl, "span", { class: "td-chip td-chip-neutral" }, "比較区間");
+        el(formulaEl, "span", {}, "≤");
+        el(formulaEl, "span", { class: "td-chip td-chip-success" }, `${pct}%`);
+
+        noteEl.textContent =
+          "比較区間は A↓ から「A↑」または「B の次の押下」の早い方までです。B を長く押しても割合は変わらず、値を上げると同時打鍵になりやすくなります。";
+
+        if (pct === 0) {
+          extraFootnote = "※ 0% 設定では押下差が 0（同時刻の押下）のみ条件を満たします。正の重なり時間も必要です。";
+        } else if (pct === 100) {
+          extraFootnote = "※ 100% 設定でも、A と B の正の重なり時間と比較区間の終了が必要です。";
+        } else {
+          extraFootnote = "※ 比較区間の終端（A↑ または次の押下）までに正の重なりが必要です。三打鍵以上では最初の押下を A、最後の押下を B とします。";
+        }
+      } else {
+        // fixed mode
+        const parsedSkew = parseTimingInt(values["timing.max_skew_ms"], {
+          min: 0,
+          fallback: params.fixed.max_skew_ms[1],
+        });
+        const parsedOverlap = parseTimingInt(values["timing.min_overlap_ms"], {
+          min: 1,
+          fallback: params.fixed.min_overlap_ms[1],
+        });
+        const maxSkew = parsedSkew.value;
+        const minOverlap = parsedOverlap.value;
+
+        if (!parsedSkew.valid || !parsedOverlap.valid) {
+          warningText = "押下差の上限は 0 ms 以上、最小の重なりは 1 ms 以上の整数を入力してください（図解は補正値でプレビューしています）。";
+        }
+
+        svg.setAttribute(
+          "aria-label",
+          `固定時間方式の図解。押下差が ${maxSkew} ms 以下で、全キーの共通重なりが ${minOverlap} ms に達した時点で離鍵を待たずに同時打鍵が成立します。`,
+        );
+
+        makeBadge(badges, `① 押下差 ≤ ${maxSkew} ms`, "accent");
+        makeBadge(badges, `② 重なり ≥ ${minOverlap} ms`, "success");
+
+        drawTimingDiagramBase(svg, {
+          keyASub: "最初の押下",
+          keyBSub: "最後の押下",
+          row3Title: "最小の重なり",
+          row3Sub: "到達で即成立",
+          timeAxisLabel: "時間 (ms) →",
+        });
+
+        const tA0 = 0;
+        const tB0 = maxSkew > 0 ? maxSkew * 0.6 : 0;
+        const tReady = tB0 + minOverlap;
+        const spanMax = Math.max(maxSkew, tReady);
+        const padRight = Math.max(spanMax * 0.38, minOverlap * 0.85, 12);
+        const totalMs = spanMax + padRight;
+        const tA1 = spanMax + padRight * 0.42;
+        const tB1 = spanMax + padRight * 0.85;
+
+        const xStart = 148;
+        const xSpan = 524;
+        const tx = (ms) => xStart + (ms / totalMs) * xSpan;
+
+        const xA0 = tx(tA0);
+        const xB0 = tx(tB0);
+        const xSkewEnd = tx(maxSkew);
+        const xReady = tx(tReady);
+        const xA1 = tx(tA1);
+        const xB1 = tx(tB1);
+        const visualOverlapW = Math.max(5, xReady - xB0);
+        const xReadyVisual = xB0 + visualOverlapW;
+
+        // Parameter 1: max_skew_ms acceptance zone (top)
+        if (maxSkew > 0) {
+          svgEl(svg, "rect", {
+            x: xA0,
+            y: 34,
+            width: Math.max(2, xSkewEnd - xA0),
+            height: 80,
+            rx: 4,
+            fill: "rgba(79, 70, 229, 0.06)",
+          });
+        }
+        svgEl(svg, "line", {
+          x1: xSkewEnd,
+          y1: 30,
+          x2: xSkewEnd,
+          y2: 115,
+          stroke: "#6366f1",
+          "stroke-width": 1.6,
+          "stroke-dasharray": "4 3",
+        });
+        drawSvgBracket(svg, xA0, xSkewEnd, 28, {
+          color: "#4338ca",
+          tickDir: "down",
+          label:
+            maxSkew === 0
+              ? "① 押下差の上限: 0 ms（同時刻のみ）"
+              : `① 押下差の上限: ${maxSkew} ms 以下`,
+          labelY: 17,
+        });
+
+        // Key bars
+        drawKeyBar(svg, xA0, xA1, 54, 24);
+        drawKeyBar(svg, xB0, xB1, 88, 24);
+
+        // Parameter 2: min_overlap_ms zone (middle + bottom)
+        svgEl(svg, "rect", {
+          x: xB0,
+          y: 51,
+          width: visualOverlapW,
+          height: 64,
+          rx: 4,
+          fill: "rgba(5, 150, 105, 0.2)",
+          stroke: "#059669",
+          "stroke-width": 1.4,
+        });
+
+        // Vertical guide at B↓ down to bottom bracket
+        svgEl(svg, "line", {
+          x1: xB0,
+          y1: 112,
+          x2: xB0,
+          y2: 138,
+          stroke: "#059669",
+          "stroke-width": 1.2,
+          "stroke-dasharray": "3 3",
+        });
+
+        // Ready milestone line
+        svgEl(svg, "line", {
+          x1: xReadyVisual,
+          y1: 48,
+          x2: xReadyVisual,
+          y2: 156,
+          stroke: "#059669",
+          "stroke-width": 2,
+        });
+        svgEl(svg, "circle", {
+          cx: xReadyVisual,
+          cy: 83,
+          r: 4.5,
+          fill: "#059669",
+          stroke: "#ffffff",
+          "stroke-width": 1.6,
+        });
+
+        // Bottom bracket for min_overlap_ms
+        drawSvgBracket(svg, xB0, xReadyVisual, 136, {
+          color: "#059669",
+          tickDir: "up",
+        });
+
+        // Event labels (A on top y=46, B on bottom y=124 so they never collide)
+        svgEl(svg, "text", { x: xA0, y: 46, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#4338ca", class: "td-halo" }, "A↓");
+        svgEl(svg, "text", { x: xA1, y: 46, "text-anchor": "middle", "font-size": 10.5, fill: "#7c849d", class: "td-halo" }, "A↑");
+        svgEl(svg, "text", { x: xB0, y: 124, "text-anchor": "middle", "font-size": 11, "font-weight": 700, fill: "#047857", class: "td-halo" }, "B↓");
+        svgEl(svg, "text", { x: xB1, y: 124, "text-anchor": "middle", "font-size": 10.5, fill: "#7c849d", class: "td-halo" }, "B↑");
+
+        // Time axis 0ms mark
+        svgEl(svg, "text", { x: xA0, y: 184, "text-anchor": "middle", "font-size": 9.5, fill: "#7c849d", class: "td-mono" }, "0ms");
+
+        drawSvgPill(svg, xReadyVisual, 161, `② 最小の重なり: ${minOverlap} ms で成立`, {
+          bg: "#ecfdf5",
+          border: "#10b981",
+          color: "#047857",
+          pointerDir: "up",
+        });
+
+        // Formula & notes
+        el(formulaEl, "span", { class: "td-chip td-chip-accent" }, `押下差 ≤ ${maxSkew} ms`);
+        el(formulaEl, "span", {}, "かつ");
+        el(formulaEl, "span", { class: "td-chip td-chip-success" }, `共通の重なり ≥ ${minOverlap} ms`);
+
+        noteEl.textContent =
+          `全キーが揃ってから ${minOverlap} ms 経過した瞬間に、離鍵を待たずに成立します。押下差の上限を過ぎるか、その前にキーが離れると単打になります。`;
+
+        extraFootnote =
+          maxSkew === 0
+            ? "※ 押下差の上限が 0 ms の場合は同時刻の押下のみ対象です。三打鍵以上も最初〜最後の押下差と全キーの共通重なりで判定します。"
+            : "※ 三打鍵以上では最初の押下（A）〜最後の押下（B）の差と、全キーが同時に押されている共通時間で判定します。";
+      }
+
+      if (warningText) {
+        el(body, "p", { class: "timing-diagram-footnote is-warning" }, warningText);
+      } else if (extraFootnote) {
+        el(body, "p", { class: "timing-diagram-footnote" }, extraFootnote);
+      }
+    }
+
     function drawTimingPage(id, ids) {
       const { inner } = pageFrame(
         "同時打鍵",
         "複数のキーを同時押しとして認識する判定方式と閾値を調整します。",
         labelFor(id, ids),
       );
+      inner.classList.add("timing-page");
       if (!report?.definition || report.definitionError) {
         const empty = el(inner, "section", { class: "card" });
         el(
@@ -5728,6 +6674,12 @@
         }
         return values;
       }
+
+      const liveValues = { ...timingValues(mode) };
+      let diagramCard = null;
+      const refreshDiagram = () => {
+        if (diagramCard) renderTimingDiagram(diagramCard, mode, liveValues);
+      };
 
       // Effective summary strip
       const summary = el(inner, "div", { class: "summary-strip" });
@@ -5763,9 +6715,12 @@
 
       for (const [key, [title]] of Object.entries(params[mode])) {
         const setting = "timing." + key;
-        const currentValue = timingValues(mode)[setting];
-        const updateSetting = (value) =>
+        const currentValue = liveValues[setting];
+        const updateSetting = (value) => {
+          liveValues[setting] = value;
           setGroup("timing", { ...timingValues(mode), [setting]: value });
+          refreshDiagram();
+        };
         if (key.endsWith("_percent")) {
           const { input, range } = rangeNumberField(
             body,
@@ -5794,6 +6749,9 @@
           writeOptions(definitionOptions("timing", timingValues(mode))),
         );
       }
+
+      diagramCard = el(inner, "section", { class: "card timing-diagram-card" });
+      refreshDiagram();
     }
 
     /* ==================== PAGE: SHIFT & REPEAT ==================== */
@@ -7386,7 +8344,7 @@
         heroBody,
         "p",
         { class: "about-hero-desc" },
-        "クロスプラットフォーム対応、Rust 製の次世代日本語キーボード配列エミュレータ。",
+        "クロスプラットフォーム対応　Rust製・次世代日本語キーボード配列エミュレータ",
       );
 
       const infoBody = el(infoCard, "div", { class: "card-body" });
@@ -7403,7 +8361,7 @@
       addInfoRow(
         "作者",
         aboutInfo.copyright || "",
-        el(null, "span", { class: "about-value" }, aboutInfo.author || "forestail"),
+        el(null, "span", { class: "about-value" }, aboutInfo.author),
       );
       addInfoRow(
         "ライセンス",

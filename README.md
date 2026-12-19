@@ -1,26 +1,27 @@
 <div align="center">
 
-<img src="crates/kikyo/assets/kikyo2.ico" alt="Kikyo2 Logo" width="96" height="96" />
+<img src="crates/kikyo/assets/kikyo2.ico" alt="Kikyo2 Logo" width="92" height="92" />
 
 # 桔梗（Kikyo2）
 
-**クロスプラットフォーム対応、Rust 製の次世代日本語キーボード配列エミュレータ。**
+**クロスプラットフォーム対応　Rust製・次世代日本語キーボード配列エミュレータ**
 
 <p>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024%20Edition-4F46E5?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024" /></a>
-  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-181C32?style=for-the-badge&logo=windows&logoColor=white" alt="Platform: Windows | macOS" />
-  <img src="https://img.shields.io/badge/Engine-%C2%B5s--Precision%20Chord%20Core-6366F1?style=for-the-badge" alt="Microsecond Precision Core" />
-  <img src="https://img.shields.io/badge/Formats-.kky%20%7C%20.yab%20%7C%20.bnz-059669?style=for-the-badge" alt="Supported Formats" />
+  <img src="https://img.shields.io/badge/Version-0.1.3-4F46E5?style=for-the-badge" alt="Version 0.1.3" />
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024%20Edition-181C32?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024 Edition" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-312E81?style=for-the-badge" alt="Platform: Windows | macOS" />
+  <img src="https://img.shields.io/badge/Formats-.kky%20%7C%20.yab%20%7C%20.bnz-059669?style=for-the-badge" alt="Supported Formats: .kky | .yab | .bnz" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0EA5E9?style=for-the-badge" alt="License: MIT" /></a>
 </p>
 
 <p>
-  <a href="#特徴">特徴</a> •
-  <a href="#同時打鍵判定エンジン">同時打鍵エンジン</a> •
-  <a href="#同梱配列キーマップ">同梱配列</a> •
-  <a href="#クイックスタート">クイックスタート</a> •
-  <a href="#アーキテクチャ">アーキテクチャ</a> •
-  <a href="#ビルドとテスト">ビルド &amp; テスト</a> •
+  <a href="#主な特徴">主な特徴</a> &nbsp;·&nbsp;
+  <a href="#同時打鍵エンジン">同時打鍵エンジン</a> &nbsp;·&nbsp;
+  <a href="#設定画面と常駐操作">設定画面と常駐操作</a> &nbsp;·&nbsp;
+  <a href="#同梱配列とキーマップ">同梱配列</a> &nbsp;·&nbsp;
+  <a href="#クイックスタート">クイックスタート</a> &nbsp;·&nbsp;
+  <a href="#アーキテクチャ">アーキテクチャ</a> &nbsp;·&nbsp;
+  <a href="#ビルドとテスト">ビルドとテスト</a> &nbsp;·&nbsp;
   <a href="#ドキュメント">ドキュメント</a>
 </p>
 
@@ -28,16 +29,20 @@
 
 ---
 
-**桔梗（Kikyo2）** は、[旧 Kikyo](https://github.com/forestail/Kikyo) の配列資産と運用性を引き継ぎつつ、同時打鍵の判定コアとクロスプラットフォーム基盤を **Pure Rust** でゼロから再設計したキーボード配列エミュレータです。
+**桔梗（Kikyo2）** は、[旧 Kikyo](https://github.com/forestail/Kikyo) の豊富な配列資産と使い勝手を受け継ぎながら、同時打鍵の判定コアとクロスプラットフォーム基盤を **Pure Rust** でゼロから再設計したキーボード配列エミュレータです。
 
-物理キーの押下・離鍵をマイクロ秒精度の単調時刻で追跡し、**配列に実在する定義だけ**を候補として探索することで、高速ロールオーバーでの誤結合や意図した同時打鍵の誤分解を抑えます。
+物理キーの押下・離鍵をマイクロ秒精度の単調時刻で追跡し、**アクティブな配列に実在する定義だけ**を候補として探索することで、新下駄配列の高速ロールオーバーにおける誤結合や意図した同時打鍵の分解を抑えます。薙刀式 v17 の三打鍵・連続シフト・Space 単打／保持、さらには四打鍵以上の定義まで、すべて単一の認識経路で一貫して処理できます。
 
-> [!NOTE]
-> 現在 v0.1.3 として開発中です。Windows の Release ビルドおよび自動テスト・設定画面・常駐動作を確認済みです。macOS 版は Apple Silicon / Intel 両アーキテクチャでの静的検査まで実施しており、実機での権限・IME・配布検証を予定しています。
+### プラットフォーム対応状況（v0.1.3）
+
+| OS | アーキテクチャ | 現在のステータス |
+| :--- | :--- | :--- |
+| **Windows** (10 / 11) | x64 | Release ビルド・自動テスト・設定画面・常駐動作・実 IME での手打ち診断とオフライン再生まで確認済み |
+| **macOS** | Apple Silicon / Intel | Event Tap・メニューバー・ログイン時起動・設定画面を実装し両 CPU で静的検査済み（実機でのビルド・権限・IME・配布検証は今後実施予定） |
 
 ---
 
-## 特徴
+## 主な特徴
 
 <table>
   <tr>
@@ -45,34 +50,34 @@
       <h3>⚡ マイクロ秒精度の統一判定コア</h3>
       <ul>
         <li>単打・二打鍵・三打鍵・四打鍵以上を<strong>単一の認識経路</strong>で処理</li>
-        <li><strong>固定時間 / 重なり率 / 先押し比較</strong>の3方式を配列登録ごとに選択可能</li>
-        <li>UI・OS・ディスク I/O から完全分離された Pure Rust コアにより、時刻固定での決定論的リプレイに対応</li>
+        <li><strong>固定時間 / 重なり率 / 先押し比較</strong>の 3 方式を配列登録ごとに切替可能</li>
+        <li>UI・OS・ディスク I/O から完全に分離された Pure Rust コアで、時刻固定の決定論的リプレイに対応</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>🎛️ 配列別プロファイル（<code>.kky</code> v1 拡張）</h3>
       <ul>
-        <li>判定方式・閾値・文字キー連続シフト・リピート・親指シフト設定を <code>.kky</code> に同梱可能</li>
-        <li>配列切替時に配列表と打鍵設定を<strong>入力境界で一括反映</strong></li>
-        <li>同じ配列ファイルを複数登録し、登録ごとの上書き設定で打鍵感を比較・切替可能</li>
+        <li>判定方式・閾値・文字キー連続シフト・リピート・親指シフト設定を <code>.kky</code> ファイルに同梱可能</li>
+        <li>配列切替時に配列表と打鍵設定を<strong>入力境界で一括反映</strong>し、読み込み失敗時は現在の配列を保全</li>
+        <li>同一の配列ファイルを複数登録し、登録ごとの上書き設定で打鍵感を比較・切替可能</li>
       </ul>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <h3>⌨️ 柔軟なシフト・親指・物理マップ</h3>
+      <h3>⌨️ 柔軟なシフト・親指・機能キー</h3>
       <ul>
-        <li>左右親指・拡張親指 1/2 の<strong>保持 / 同時打鍵 / 前置</strong>モードと単打・リピートに対応</li>
-        <li>文字キー連続シフト、小指シフト、<code>[機能キー]</code> による拡張仮想キー割当</li>
-        <li>JIS106 / US101 / AX およびカスタム物理マップを全体・配列別に設定可能</li>
+        <li>左右親指・拡張親指 1 / 2 の<strong>保持 / 同時打鍵 / 前置</strong>モードと単打・リピートに対応</li>
+        <li>文字キー連続シフト、小指シフト、<code>[機能キー]</code> による拡張仮想キー割当および <code>英</code> / <code>日</code> の直接 IME 切替</li>
+        <li>JIS106 / US101 / AX およびカスタム物理キーマップを全体・配列登録ごとに指定可能</li>
       </ul>
     </td>
     <td width="50%" valign="top">
       <h3>🖥️ 軽量ネイティブ常駐 × 遅延起動 UI</h3>
       <ul>
-        <li>普段は通知領域 / メニューバーのみで超軽量常駐（未表示時は WebView を起動しない）</li>
-        <li>設定画面は別プロセスで起動し、入力フックの処理を一切ブロックしない設計</li>
-        <li>物理マップに沿った<strong>キーボードマス目エディタ</strong>とプレーンテキスト編集を切替可能</li>
+        <li>普段は通知領域 / メニューバーのみで超軽量常駐（未表示時は WebView を起動しない省リソース設計）</li>
+        <li>設定画面は別プロセスで起動し、キーボードフックの処理を一切ブロックしない構成</li>
+        <li>物理キーマップに沿った<strong>キーボードマス目エディタ</strong>（特殊キー挿入パレット付き）とプレーンテキスト編集を切替可能</li>
       </ul>
     </td>
   </tr>
@@ -80,17 +85,17 @@
     <td width="50%" valign="top">
       <h3>📊 打鍵診断 &amp; 入力統計</h3>
       <ul>
-        <li><strong>打鍵診断（最大60秒）</strong>: 押下・離鍵時刻、採用キー、各候補の成立・保留・不成立理由を可視化</li>
-        <li><strong>入力統計</strong>: 配列別の押下数・出力数・キーボードヒートマップを表示（任意有効化・JSON 書き出し対応）</li>
-        <li>上限付きキューで非同期集計し、認識の遅延や判定結果に影響しない設計</li>
+        <li><strong>打鍵診断（最大 60 秒）</strong>: 押下・離鍵時刻、採用キー、候補の成立・保留・不成立理由を可視化。ウィンドウタイトルや絶対パスを含めずに実効配列表付き JSON を保存し、CLI で再生可能</li>
+        <li><strong>入力統計</strong>: 文字・数字を対象とした押下数・出力予定数・効率化率と、9 グループ切替対応のキーボードヒートマップを表示（任意有効化・JSON 書き出し対応）</li>
+        <li>上限付き非同期キューで集計・記録するため、判定遅延や認識結果に影響しない設計</li>
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🔄 旧 Kikyo からの高い互換性</h3>
+      <h3>🔄 旧 Kikyo からの安全な移行と互換性</h3>
       <ul>
-        <li><code>.kky</code> / <code>.yab</code> / <code>.bnz</code> を UTF-8・BOM 付き UTF-8・Shift_JIS 自動判定で読み込み</li>
-        <li><code>--migrate-legacy</code> で旧 <code>settings.json</code> を新 INI へ安全に移行（元ファイル非破壊）</li>
-        <li><code>--migrate-statistics</code> で旧 <code>analytics.json</code> の統計履歴も引き継ぎ可能</li>
+        <li><code>.kky</code> / <code>.yab</code> / <code>.bnz</code> を UTF-8・UTF-16（BOM 付き）・Shift_JIS 自動判定で読み込み、保存時も可能な限り元の文字コードを保持</li>
+        <li><code>--migrate-legacy</code> / <code>--migrate-statistics</code> で旧 <code>settings.json</code> や <code>analytics.json</code> を非破壊で移行</li>
+        <li>旧 Kikyo 起動中の競合を自動検知して安全に終了するガード機能を内蔵</li>
       </ul>
     </td>
   </tr>
@@ -98,26 +103,53 @@
 
 ---
 
-## 同時打鍵判定エンジン
+## 同時打鍵エンジン
 
-Kikyo2 は配列の特性や打鍵スタイルに合わせて、3つの同時打鍵判定方式を切り替えられます（アプリ既定値は **重なり率 35%**）。詳細は [doc/CHORD-TIMING.md](doc/CHORD-TIMING.md) を参照してください。
+配列の特性やご自身の打鍵スタイルに合わせて、3 つの同時打鍵判定方式を登録ごとに選択できます。アプリ既定値は **重なり率 35%** です（固定時間を選択して未指定の場合は、押下差の上限 45 ms・最小の重なり 12 ms が初期入力されます）。数式や境界条件の詳細は [doc/CHORD-TIMING.md](doc/CHORD-TIMING.md) をご覧ください。
 
-| 方式 | `timing.mode` | 判定基準 | 向いているスタイル・特徴 |
+| 方式 | `timing.mode` | 成立条件 | 特徴と向いているスタイル |
 | :--- | :---: | :--- | :--- |
-| **固定時間** | `fixed` | 押下差 ≤ 上限 **かつ** 全キー共通重なり ≥ 下限 | 最小重なり到達時点で離鍵を待たずに確定可能。三打鍵以上にも対称に適用しやすい |
-| **重なり率** | `overlap` | 共通重なり時間 ÷ 後押し保持時間 ≥ 下限（%） | 単なるかすりを除外しやすく、旧 Kikyo からの移行基準として扱いやすい |
-| **先押し比較** | `lead` | 押下差 ÷ 先押し比較区間 ≤ 上限（%） | やまぶきR の公開説明に沿うモデル。後押しを長く保持しても判定がぶれにくい |
+| **固定時間** | `fixed` | `押下差 ≤ 上限` **かつ** `共通重なり ≥ 下限` | 最小重なりに到達した時点で離鍵を待たずに確定可能。三打鍵以上にも対称に適用しやすい |
+| **重なり率** | `overlap` | `共通重なり ÷ 後押し保持時間 ≥ 下限 (%)` | 一瞬のかすりを除外しやすく、旧 Kikyo からの移行基準として扱いやすい |
+| **先押し比較** | `lead` | `押下差 ÷ 先押し比較区間 ≤ 上限 (%)` | やまぶきR の公開説明に沿ったモデル。後押しを長めに保持しても判定がぶれにくい |
 
 > [!TIP]
-> 「意図した同時打鍵が分解される」「高速連打が誤結合する」といった調整は、設定画面の **統計・打鍵診断** で各候補の押下差・重なり時間・不成立理由を確認しながら追い込めます。
+> 設定画面の **「同時打鍵」** ページでは、重なり率・先押し比較の 0–100% スライダーと連動して、キー A・B の押下区間としきい値位置が **リアルタイム SVG タイムライン図解** で視覚化されます。意図した和音の分解や高速連打の誤結合を調整したいときは、**「統計・打鍵診断」** の判定理由ログと合わせて追い込めます。
 
 ---
 
-## 同梱配列・キーマップ
+## 設定画面と常駐操作
 
-配布物およびリポジトリの `layout/`・`map/` に、代表的な日本語配列と物理キーマップ見本を同梱しています。
+普段はタスクバーの通知領域（Windows）またはメニューバー（macOS）に静かに常駐し、アイコンの見た目から変換状態を一目で確認できます。
 
-| カテゴリ | 同梱ファイル | 形式 |
+| アイコン | 状態 | 主な操作 |
+| :---: | :--- | :--- |
+| <img src="crates/kikyo/assets/kikyo2.ico" alt="変換有効" width="24" height="24" /> | **変換有効** | Windows は左クリック（またはアプリの再起動）で設定画面を前面表示。右クリックメニューから登録済み配列の切替・一時停止・配列再読み込み・終了を実行できます |
+| <img src="crates/kikyo/assets/kikyo2-disabled.ico" alt="一時停止中" width="24" height="24" /> | **一時停止中** | 通常のキー入力をそのまま透過します。メニューや管理ショートカットから即座に変換を再開できます |
+
+### 設定画面の構成
+
+| セクション | ページ | できること |
+| :--- | :--- | :--- |
+| **配列と打鍵** | **配列** | 定義ファイルの追加・新規作成・複製・削除、物理キーマップ選択、キーボードマス目／プレーンテキストでの配列表・シフト面・`[機能キー]` 編集 |
+| | **同時打鍵** | 判定方式・閾値の調整（スライダー＆リアルタイム SVG 図解付き）、定義ファイルへの書き戻し・追従切替 |
+| | **連続シフト・反復** | 文字キー連続シフト・リピート設定、左右および拡張親指 1 / 2 の動作モード・単打出力・反復設定 |
+| **動作環境** | **起動・IME** | 起動時の有効状態、IME 検出方式（Windows: 自動 / TSF 互換 / IMM / 常に変換、macOS: 入力ソース / 常に変換）、管理ショートカット 3 操作の個別割当、ログイン時自動起動 |
+| | **除外設定** | アプリ／ウィンドウ単位の除外条件の追加・編集・有効切替・削除、「3 秒後の前面アプリを取得」による簡単登録 |
+| **分析と管理** | **統計・打鍵診断** | 配列別の効率化率・キーボードヒートマップ（9 グループ色付け切替）、最大 60 秒間の打鍵診断・判定理由確認・診断レポート JSON 保存 |
+| | **詳細設定 (INI)** | 設定ファイル全体の直接確認・編集 |
+| **情報** | **桔梗について** | バージョン・実行環境・MIT ライセンス全文・サードパーティライセンス通知の確認 |
+
+> [!NOTE]
+> 管理ショートカット（設定を開く・一時停止／再開・次の配列へ）は、変換が一時停止中や除外アプリ上であっても動作します。また、単一起動ロックにより多重起動を防ぎつつ、旧 Kikyo が起動中の場合は競合を避けるため警告を表示して終了します。
+
+---
+
+## 同梱配列とキーマップ
+
+配布パッケージには 14 種類の日本語配列と 2 種類の物理キーマップ見本を同梱しています（リポジトリでは `layout/` および `map/` に配置）。
+
+| カテゴリ | 同梱ファイル | 対応形式 |
 | :--- | :--- | :---: |
 | **新下駄配列** | `新下駄配列.kky` / `新下駄配列かな.kky` / `新下駄.yab` / `sin-geta.yab` / `新下駄.bnz` | `.kky` `.yab` `.bnz` |
 | **薙刀式 v17 ベスト版** | `薙刀式配列v17ベスト版(JIS横書き).kky` / `薙刀式配列v17ベスト版(JIS縦書き).kky` | `.kky` |
@@ -134,15 +166,15 @@ Kikyo2 は配列の特性や打鍵スタイルに合わせて、3つの同時打
 - **Windows**: Windows 10 / 11（設定画面の表示に Microsoft Edge WebView2 Runtime が必要）
 - **macOS**: Apple Silicon / Intel（アクセシビリティおよび入力監視の権限が必要）
 
-### 初回起動と配列の登録
+### はじめかた
 
-1. `kikyo2` を起動します（初回は登録ゼロ・キー入力透過の状態で設定画面が開きます）。
-2. 設定画面の **「配列定義ファイルを選ぶ」** から、同梱の `layout/` や任意の `.kky` / `.yab` / `.bnz` ファイルを選択します。
-3. **「保存して適用」** をクリックすると、ただちに常駐変換へ反映されます。
-4. 設定ウィンドウを閉じても通知領域（Windows）/ メニューバー（macOS）に常駐し、アイコンの右クリックメニューから配列切替・一時停止・再読み込み・終了を行えます。
+1. `kikyo2` を起動します。初回は配列未登録（キー入力透過）の状態で設定画面が開きます。
+2. 設定画面の **「配列定義ファイルを選ぶ」** から、配布物の `layout/`（macOS は `Kikyo2.app/Contents/Resources/layout`）や任意のフォルダにある `.kky` / `.yab` / `.bnz` ファイルを選択します。
+3. **「保存して適用」** を押すと、すぐに常駐変換へ反映されます。
+4. 設定画面を閉じても通知領域 / メニューバーに常駐し、配列切替・一時停止・再読み込み・終了をいつでも行えます。
 
 > [!IMPORTANT]
-> **macOS で初めて起動する場合**は、事前にターミナルから権限を要求し、「システム設定」→「プライバシーとセキュリティ」で **アクセシビリティ** と **入力監視** を許可してから再起動してください。
+> **macOS で初めて起動する場合**は、先にターミナルから権限を要求し、「システム設定」→「プライバシーとセキュリティ」で **アクセシビリティ** と **入力監視** を許可してからアプリを再起動してください。
 > ```bash
 > ./Kikyo2.app/Contents/MacOS/kikyo2 --request-permissions
 > ```
@@ -150,7 +182,7 @@ Kikyo2 は配列の特性や打鍵スタイルに合わせて、3つの同時打
 ### 設定ファイルと CLI リファレンス
 
 <details>
-<summary><strong>📄 設定ファイル（<code>settings.ini</code>）と <code>.kky</code> 拡張書式の例を見る</strong></summary>
+<summary><strong>📄 設定ファイル（<code>settings.ini</code>）と <code>.kky</code> v1 拡張書式の例を見る</strong></summary>
 
 既定の設定ファイル保存先:
 - **Windows**: `%APPDATA%\Kikyo2\settings.ini`
@@ -182,7 +214,7 @@ override.character.continuous=false
 
 #### 配列ファイル側への推奨設定埋め込み（`.kky` v1 拡張）
 
-コメント行に `;@kikyo2` を記述するため、旧 Kikyo でもそのまま読み込めます。
+コメント行に `;@kikyo2` を記述する形式のため、旧 Kikyo でもそのまま読み込めます。
 
 ```ini
 ; 薙刀式 v17 横書き
@@ -204,6 +236,8 @@ override.character.continuous=false
 <details>
 <summary><strong>💻 コマンドラインオプション一覧を見る</strong></summary>
 
+> Windows 版は GUI サブシステムでビルドされているため、PowerShell で標準出力を受け取る場合は `.\kikyo2.exe --help | Out-String` のようにパイプを通してください。
+
 ```powershell
 # 常駐起動（引数省略時は既定の settings.ini を使用）
 kikyo2 [settings.ini]
@@ -214,19 +248,26 @@ kikyo2 --settings [settings.ini]
 # 実効設定と各項目の出所を JSON で確認（常駐とは独立実行）
 kikyo2 --show-effective [settings.ini]
 
+# 保存した打鍵診断レポート JSON を判定コアでオフライン再生・検証
+kikyo2 --replay-diagnostic <report.json>
+
 # ログイン時自動起動の管理（Windows: Run キー / macOS: LaunchAgent）
 kikyo2 --login-startup enable [settings.ini]
 kikyo2 --login-startup status
 kikyo2 --login-startup disable
 
-# 旧 Kikyo (settings.json) からの設定移行
+# 旧 Kikyo (settings.json) からの設定移行（元ファイル非破壊）
 kikyo2 --migrate-legacy <settings.json> <new-settings.ini>
 
-# 旧 Kikyo (analytics.json) からの統計移行
+# 旧 Kikyo (analytics.json) からの統計移行（元ファイル非破壊）
 kikyo2 --migrate-statistics <analytics.json> <settings.ini> [jis106|us101|ax|map-file]
 
 # macOS の権限要求（アクセシビリティ・入力監視）
 kikyo2 --request-permissions
+
+# バージョン・ヘルプ表示
+kikyo2 --version
+kikyo2 --help
 ```
 
 </details>
@@ -235,30 +276,30 @@ kikyo2 --request-permissions
 
 ## アーキテクチャ
 
-入力遅延や欠落を防ぐため、**リアルタイム入力経路**と**管理・UI・記録経路**を明確に分離しています。
+入力遅延や文字の取りこぼしを防ぐため、**リアルタイム入力経路**と**設定 UI・統計・診断の非同期経路**を明確に分離しています。
 
 ```mermaid
 flowchart LR
     subgraph Input["OS 入力アダプター"]
-        WIN["Windows\nLow-Level Hook"]
-        MAC["macOS\nCGEventTap"]
+        WIN["Windows<br/>Low-Level Hook"]
+        MAC["macOS<br/>CGEventTap"]
     end
 
     subgraph Core["kikyo-core（Pure Rust）"]
-        PARSER["配列・マップ読込\n.kky / .yab / .bnz"]
-        ENGINE["統一同時打鍵判定コア\n押下ID・単調時刻 (µs)・候補探索"]
+        PARSER["配列・マップ読込<br/>.kky / .yab / .bnz"]
+        ENGINE["統一同時打鍵判定コア<br/>押下 ID・単調時刻 (µs)・候補探索"]
         PARSER --> ENGINE
     end
 
-    subgraph Output["OS 出力・制御"]
-        INJECT["キー / 文字列注入\n（フォーカス再確認・自己注入除外）"]
-        IME["非同期 IME / 除外監視\n（ロックフリー読取）"]
+    subgraph Output["OS 出力・コンテキスト監視"]
+        INJECT["キー / 文字列注入<br/>フォーカス再確認・自己注入除外"]
+        IME["非同期 IME / 除外監視<br/>ロックフリー読取"]
     end
 
     subgraph Aux["別プロセス / 非同期ワーカー"]
-        UI["設定・配列エディタ UI\n（tao + wry 遅延起動）"]
-        TRAY["通知領域 / メニューバー"]
-        STAT["統計・打鍵診断ワーカー\n（上限付き非同期キュー）"]
+        UI["設定・配列エディタ UI<br/>tao + wry 遅延起動"]
+        TRAY["通知領域 / メニューバー<br/>有効・一時停止アイコン切替"]
+        STAT["統計・打鍵診断ワーカー<br/>上限付き非同期キュー"]
     end
 
     WIN --> ENGINE
@@ -268,6 +309,12 @@ flowchart LR
     ENGINE -. 非同期記録 .-> STAT
     UI -. 検証済み INI 置換 .-> PARSER
     TRAY -. 切替 / 停止 / 再読込 .-> PARSER
+
+    style Core fill:transparent,stroke:#6366f1,stroke-width:2px
+    style Input fill:transparent,stroke:#64748b,stroke-width:1.5px,stroke-dasharray:4 3
+    style Output fill:transparent,stroke:#10b981,stroke-width:1.5px
+    style Aux fill:transparent,stroke:#8b5cf6,stroke-width:1.5px,stroke-dasharray:4 3
+    style ENGINE fill:#4f46e5,stroke:#4338ca,color:#ffffff
 ```
 
 ### ワークスペース構成
@@ -275,19 +322,19 @@ flowchart LR
 ```text
 Kikyo2/
 ├── crates/
-│   ├── kikyo-core/       # Pure Rust 同時打鍵判定コア・時間判定・旧配列パーサ（依存: encoding_rs のみ）
+│   ├── kikyo-core/       # Pure Rust 同時打鍵判定コア・時間判定・旧配列パーサ（依存: encoding_rs / serde のみ）
 │   └── kikyo/            # Windows / macOS 常駐アダプター・トレイ・設定 UI (tao/wry)・統計/診断・移行 CLI
-├── layout/               # 同梱配列ファイル（14配列）
+├── layout/               # 配列定義ファイル（配布物には代表的な 14 配列を同梱）
 ├── map/                  # 物理キーマップ見本（JIS106 / US101）
-├── scripts/              # リリース ZIP / macOS .app / Windows インストーラー生成スクリプト
-└── doc/                  # 設計書・仕様書・移行ガイド・機能対応表
+├── scripts/              # ポータブル ZIP・macOS .app・Windows インストーラー生成スクリプト
+└── doc/                  # 設計書・同時打鍵仕様・配列互換仕様・移行ガイド・機能対応表
 ```
 
 ---
 
 ## ビルドとテスト
 
-Rust（2024 Edition 対応ツールチェイン）が必要です。配布パッケージの作成には Python 3 を使用します。
+ビルドには Rust（2024 Edition 対応ツールチェイン）が必要です。配布パッケージの作成には Python 3 を使用します。
 
 ### ビルド
 
@@ -310,16 +357,16 @@ cargo test -p kikyo-core --test legacy
 
 # フォーマット・静的検査
 cargo fmt --all -- --check
-cargo clippy --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-### 配布パッケージの生成
+### 配布パッケージの作成
 
 ```bash
-# 現行 OS 向けのポータブル ZIP（Windows）または .app 入り ZIP（macOS）を生成
+# 実行中 OS 向けのポータブル ZIP（Windows）または .app 入り ZIP（macOS）を作成
 python scripts/package_release.py
 
-# Windows インストーラーも併せて生成（Inno Setup 6 が必要）
+# Windows 用インストーラーも併せて作成（管理者権限不要・Inno Setup 6 が必要）
 python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
 ```
 
@@ -333,9 +380,9 @@ python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inn
 | :--- | :--- |
 | [設計書](doc/DESIGN.md) | 設計目標、同時打鍵アルゴリズムの再検討、クロスプラットフォーム構成と UI 選定 |
 | [同時打鍵判定の仕様](doc/CHORD-TIMING.md) | 固定時間・重なり率・先押し比較の数式、境界条件、連続シフトと確定順序 |
-| [`.kky` の配列別設定](doc/KKY-PROFILE.md) | `;@kikyo2` 拡張構文、登録別上書き、親指・拡張仮想キー、優先順位 |
+| [`.kky` の配列別設定](doc/KKY-PROFILE.md) | `;@kikyo2` 拡張構文、登録別上書き、親指・拡張仮想キー、IME 切替、優先順位 |
 | [旧配列の互換仕様](doc/LAYOUT-COMPATIBILITY.md) | `.kky` / `.yab` / `.bnz` の読込規則、文字コード、物理キーマップ対応 |
-| [OS アダプターと検証](doc/PLATFORM-INPUT.md) | Windows / macOS の起動、IME 検出、除外ルール、管理ショートカット、ログイン時起動 |
+| [OS アダプターと検証](doc/PLATFORM-INPUT.md) | Windows / macOS の起動、IME 検出、除外ルール、管理ショートカット、ログイン時起動、診断レポート再生 |
 | [旧 Kikyo の設定移行](doc/SETTINGS-MIGRATION.md) | `settings.json`・`analytics.json` の移行手順と引き継ぎ項目 |
 | [配布試作](doc/DISTRIBUTION.md) | ポータブル ZIP・macOS `.app`・Windows インストーラーのビルド手順 |
 | [旧版との機能対応表](doc/FEATURE-PARITY.md) | 旧 Kikyo (`68d16ee`) との機能比較と最新の検証記録 |
@@ -346,10 +393,10 @@ python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inn
 ## ライセンス
 
 Kikyo2 は [MIT License](LICENSE) の下で公開されています（Copyright (c) 2026 forestail）。
-使用しているサードパーティライブラリのライセンス情報および著作権通知は、設定画面の **「桔梗について」** から確認できます。
+使用しているサードパーティライブラリのライセンス情報および著作権通知は、設定画面の **「桔梗について」** からいつでも確認できます。
 
 ---
 
 <div align="center">
-  <sub>Built with Rust for comfortable Japanese chorded typing on Windows &amp; macOS.</sub>
+  <sub><strong>桔梗（Kikyo2）</strong> — <strong>K</strong>eyboard <strong>I</strong>nput <strong>K</strong>eeps <strong>Y</strong>ou <strong>o</strong>n the Beat</sub>
 </div>

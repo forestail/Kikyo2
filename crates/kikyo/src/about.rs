@@ -323,7 +323,7 @@ pub fn info() -> Value {
         "name": "桔梗 (Kikyo2)",
         "version": env!("CARGO_PKG_VERSION"),
         "platform": platform,
-        "author": env!("CARGO_PKG_AUTHORS"),
+        "author": "forestailjp@gmail.com",
         "copyright": "Copyright (c) 2026 forestail",
         "license": env!("CARGO_PKG_LICENSE"),
         "licenseText": MIT_LICENSE_TEXT,
@@ -354,7 +354,7 @@ mod tests {
     fn metadata_matches_package_version_and_mit_license() {
         let data = info();
         assert_eq!(data["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(data["author"], "forestail");
+        assert_eq!(data["author"], "forestailjp@gmail.com");
         assert_eq!(data["license"], "MIT");
         assert_eq!(data["repository"], "https://github.com/forestail/Kikyo2");
         let text = data["licenseText"].as_str().unwrap();

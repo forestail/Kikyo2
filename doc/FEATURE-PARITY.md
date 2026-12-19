@@ -129,7 +129,7 @@ Windows の Release 版で、表示名を未保存のままトレイから別の
 
 ### バージョン 0.1.1・桔梗について画面（2026-12-17）
 
-パッケージ・Windows バージョン情報リソース・Inno Setup 定義・macOS `Info.plist` のバージョンを `0.1.1` に更新し、リポジトリ直下に MIT ライセンス（`LICENSE`）を追加して配布アセットへ含めた。設定画面のサイドバーに「桔梗について」を追加し、バージョン・実行環境・作者（`forestail`）・MIT ライセンス全文・直接依存クレート一覧・サードパーティライセンス通知（WHATWG BSD-3-Clause、Tao Apache-2.0、ICU4X Unicode-3.0、zlib-rs Zlib、macOS 向け option-ext MPL-2.0 等）および許可済み公式 URL のブラウザー起動を表示できるようにした。
+パッケージ・Windows バージョン情報リソース・Inno Setup 定義・macOS `Info.plist` のバージョンを `0.1.1` に更新し、リポジトリ直下に MIT ライセンス（`LICENSE`）を追加して配布アセットへ含めた。設定画面のサイドバーに「桔梗について」を追加し、バージョン・実行環境・作者のメールアドレス（`forestailjp@gmail.com`）・MIT ライセンス全文・直接依存クレート一覧・サードパーティライセンス通知（WHATWG BSD-3-Clause、Tao Apache-2.0、ICU4X Unicode-3.0、zlib-rs Zlib、macOS 向け option-ext MPL-2.0 等）および許可済み公式 URL のブラウザー起動を表示できるようにした。
 
 自動検証で `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets`、`kikyo-core` 全テスト 22 件、`kikyo2` の `about` / `settings` 新設テスト 4 件を含む通常テスト 48 件（サンドボックスのレジストリアクセス制限に伴う 2 件および対話デスクトップ用 ignored 14 件を除く）、Windows Release ビルド、`kikyo2.exe --version`（`Kikyo2 0.1.1`）と PE VersionInfo（`0.1.1` / `forestail`）、`scripts/package_release.py` のバージョン読込、macOS（`aarch64-apple-darwin` / `x86_64-apple-darwin`）の `DOCS_RS=1 cargo check` を確認した。実 WebView（Windows WebView2 / macOS WKWebView）上での目視・リンク起動確認および実機レジストリ関連テストは未実施。
 
@@ -154,3 +154,9 @@ Windows Release で、利用者が実際の日本語 IME とメモ帳で新下�
 変換の有効・一時停止状態がタスクトレイ／メニューバーから一目で分かるよう、無効状態用のマルチサイズ ICO（`crates/kikyo/assets/kikyo2-disabled.ico`、グレースケール化した桔梗＋一時停止バッジ）を追加した。Windows は実行ファイルのリソース ID `101`（有効）／`102`（一時停止中）を `SM_CXSMICON`×`SM_CYSMICON` で読み込み、起動時・トレイメニュー・設定画面・管理ショートカットによる切替時および Explorer 再起動時に通知領域のアイコンとツールチップを更新する。macOS もメニューバーのアイコンとツールチップを起動時と切替時に同期更新する。
 
 自動検証で `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`kikyo-core` 全テスト 23 件、`kikyo2` の通常テスト 53 件（新設の `windows_tray::tests::tray_icon_and_tooltip_reflect_enabled_state` および拡張した `settings::tests::bundled_registrations_and_icon_load` を含む。サンドボックスのレジストリアクセス制限に伴う 2 件および対話デスクトップ用 ignored 15 件を除く）、Windows Release ビルドと PE リソース `101`／`102` の `LoadImageW` 読込確認（16/20/24/32 px）、および macOS（`aarch64-apple-darwin` / `x86_64-apple-darwin`）の `DOCS_RS=1 cargo check` を確認した。Windows 通知領域および macOS メニューバー上での実機目視・操作確認は未実施。
+
+### 同時打鍵設定の判定方式図解（2026-12-19）
+
+設定画面の「同時打鍵」ページ下部に、選択中の判定方式（「重なり率」「先押し比較」「固定時間」）に応じたインライン SVG タイムライン図解カードを追加した。キー A・キー B の押下区間と分母・分子の対応、設定値（割合の下限・上限、押下差の上限、最小の重なり）のしきい値位置、成立条件の数式、判定タイミングおよび調整の目安を表示する。スライダーや数値入力の変更に合わせて図解・しきい値ライン・例の成立判定がリアルタイムに追従し、「定義ファイルに従う」選択時や境界値（0%・100%・0 ms）・範囲外入力時にも安全に表示される。
+
+ヘッドレス Chrome のモック IPC 試験（30 アサーション・全件成功）および `1064×700`・`680×620` の描画スクリーンショットで、3 方式の図解、スライダー／数値入力の即時連動、境界値・空欄・範囲外入力、定義ファイル追従時の表示を確認した。あわせて `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`kikyo-core` 全テスト 23 件、`kikyo2` の `settings::tests`（サンドボックスのレジストリアクセス制限に伴う 1 件を除く 3 件成功）、Windows Release ビルドを確認した。実 WebView（Windows WebView2 / macOS WKWebView）上での目視・操作確認は未実施。

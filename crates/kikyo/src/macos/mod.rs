@@ -49,6 +49,7 @@ const COMMAND: u64 = 1 << 20;
 const SHORTCUT: u64 = CTRL | ALT | COMMAND;
 const SPACE: u16 = 0x31;
 const PROBE_INTERVAL: Duration = Duration::from_millis(15);
+const FOCUS_GRACE: Duration = Duration::from_millis(60);
 const MAX_SAMPLE_AGE: Duration = Duration::from_millis(120);
 
 struct Settings {
@@ -113,7 +114,36 @@ struct Sample {
     time: Instant,
 }
 
-type SharedSample = Arc<RwLock<Option<Sample>>>;
+#[derive(Clone, Default)]
+struct FocusSample {
+    last: Option<Sample>,
+    failure: Option<FocusFailure>,
+}
+
+#[derive(Clone, Copy)]
+struct FocusFailure {
+    since: Instant,
+    reason: &'static str,
+}
+
+impl FocusFailure {
+    fn deadline(self) -> Instant {
+        self.since + FOCUS_GRACE
+    }
+}
+
+type SharedSample = Arc<RwLock<FocusSample>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Confirmed((i32, u64)),
+    Unverified {
+        focus: (i32, u64),
+        until: Instant,
+        reason: &'static str,
+    },
+    Unavailable(&'static str),
+}
 
 fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: bool) {
     let Some(system) = (unsafe { Owned::new(AXUIElementCreateSystemWide()) }) else {
@@ -131,46 +161,61 @@ fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: b
     }
     let mut previous: Option<(i32, Owned, Owned)> = None;
     let mut revision = 0;
+    let mut published_sample = FocusSample::default();
     while !stop.load(Relaxed) {
         let observed = Instant::now();
         let mut lookup = || {
-            let control = attribute(&system, &focused)?;
+            let control = attribute(&system, &focused).ok_or("ax_focused_control_unavailable")?;
             let mut pid = 0;
             if unsafe { AXUIElementGetPid(control.as_ptr(), &mut pid) } != 0 || pid <= 0 {
-                return None;
+                return Err("ax_focused_control_pid_unavailable");
             }
-            let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }?;
+            let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }
+                .ok_or("ax_application_element_unavailable")?;
             unsafe {
                 AXUIElementSetMessagingTimeout(app.as_ptr(), 0.018);
             }
-            let window = attribute(&app, &window_name)?;
+            let window = attribute(&app, &window_name).ok_or("ax_focused_window_unavailable")?;
             let title = if title_needed {
                 title(&window, &title_name)
             } else {
                 None
             };
-            if previous
-                .as_ref()
-                .is_none_or(|(last_pid, last_control, last_window)| {
-                    pid != *last_pid || !control.same(last_control) || !window.same(last_window)
-                })
+            if published_sample
+                .failure
+                .is_some_and(|failure| Instant::now() >= failure.deadline())
+                || previous
+                    .as_ref()
+                    .is_none_or(|(last_pid, last_control, last_window)| {
+                        pid != *last_pid || !control.same(last_control) || !window.same(last_window)
+                    })
             {
                 revision += 1;
                 previous = Some((pid, control, window));
             }
-            Some(Sample {
+            Ok(Sample {
                 pid,
                 focus: revision,
                 title,
                 time: observed,
             })
         };
-        let sample = lookup();
-        if sample.is_none() {
-            previous = None;
+        match lookup() {
+            Ok(sample) => {
+                published_sample.last = Some(sample);
+                published_sample.failure = None;
+            }
+            Err(reason) => {
+                published_sample
+                    .failure
+                    .get_or_insert_with(|| FocusFailure {
+                        since: Instant::now(),
+                        reason,
+                    });
+            }
         }
         if let Ok(mut target) = published.write() {
-            *target = sample;
+            *target = published_sample.clone();
         }
         thread::sleep(PROBE_INTERVAL);
     }
@@ -244,6 +289,7 @@ struct Runtime {
     out: Vec<Output>,
     tap_disabled: bool,
     invalid_before: Option<Instant>,
+    focus_unverified_until: Option<Instant>,
 }
 
 impl Runtime {
@@ -271,6 +317,7 @@ impl Runtime {
             out: Vec::new(),
             tap_disabled: false,
             invalid_before: None,
+            focus_unverified_until: None,
         }
     }
 
@@ -278,7 +325,66 @@ impl Runtime {
         self.start.elapsed().as_micros() as u64
     }
 
-    fn update(&mut self, focus: Option<(i32, u64)>, source: Option<String>) {
+    fn observe_target(&mut self, target: Target, source: Option<String>, now: Instant) {
+        if self
+            .focus_unverified_until
+            .is_some_and(|until| now >= until)
+        {
+            self.update(None, source.clone(), "focus_grace_expired");
+        }
+        match target {
+            Target::Unverified {
+                focus,
+                until,
+                reason,
+            } if self.focus == Some(focus)
+                && self.context.enabled
+                && self.source == source
+                && now < until =>
+            {
+                // Keep the input context while awaiting a fresh AX sample.
+                // The run loop only sends queued output to a confirmed target.
+                if self.focus_unverified_until.is_none() {
+                    self.log_focus("focus_hold_started");
+                    self.log_focus(reason);
+                }
+                self.focus_unverified_until = Some(until);
+            }
+            Target::Confirmed(focus) => {
+                let reason = match self.focus {
+                    Some((pid, _)) if pid != focus.0 => "foreground_pid_changed",
+                    Some(_) => "focused_control_or_window_changed",
+                    None => "focus_confirmed",
+                };
+                self.update(Some(focus), source, reason);
+                if self.focus_unverified_until.take().is_some() {
+                    self.log_focus("focus_hold_resumed");
+                }
+            }
+            Target::Unverified { until, .. } => {
+                let reason = if now >= until {
+                    "focus_grace_expired"
+                } else if self.source != source {
+                    "input_source_changed"
+                } else {
+                    "focus_hold_context_mismatch"
+                };
+                self.update(None, source, reason);
+            }
+            Target::Unavailable(reason) => self.update(None, source, reason),
+        }
+    }
+
+    fn log_focus(&self, status: &'static str) {
+        self.typing.adapter(self.now(), self.context, status, 0, 0);
+    }
+
+    fn update(
+        &mut self,
+        focus: Option<(i32, u64)>,
+        source: Option<String>,
+        focus_reason: &'static str,
+    ) {
         let source_allowed = self.settings.always || source.as_deref().is_some_and(japanese_source);
         let enabled = self.has_layout
             && self.settings.enabled
@@ -287,11 +393,13 @@ impl Runtime {
             && source_allowed;
         if self.focus != focus || self.source != source || self.context.enabled != enabled {
             let cause = if self.focus != focus {
-                "focus_changed_or_excluded"
+                focus_reason
             } else if !self.settings.enabled {
                 "conversion_paused"
             } else if !source_allowed {
                 "ime_inactive_or_unverified"
+            } else if self.source != source {
+                "input_source_changed"
             } else {
                 "ime_or_context_changed"
             };
@@ -302,6 +410,10 @@ impl Runtime {
     }
 
     fn invalidate(&mut self, enabled: bool, cause: &'static str) {
+        if self.focus_unverified_until.take().is_some() {
+            // The following adapter event gives the concrete cancellation reason.
+            self.log_focus("focus_hold_cancelled");
+        }
         let discarded = self.out.len();
         self.out.clear();
         self.typing.cancel_layers();
@@ -327,7 +439,10 @@ impl Runtime {
     }
 
     fn step(&mut self, input: Input, ime_keys_enabled: bool) -> bool {
-        let at = self.now();
+        self.step_at(self.now(), input, ime_keys_enabled)
+    }
+
+    fn step_at(&mut self, at: Time, input: Input, ime_keys_enabled: bool) -> bool {
         let out = &mut self.out;
         self.typing
             .step(at, self.context, input, ime_keys_enabled, |strokes| {
@@ -605,36 +720,87 @@ fn post_output(pid: i32, output: Vec<Output>) -> (usize, usize) {
 
 fn current_target(
     settings: &Settings,
-    sample: Option<&Sample>,
+    shared: &SharedSample,
     invalid_before: Option<Instant>,
-) -> Option<(i32, u64)> {
-    let sample = sample?;
+) -> Target {
+    // The monitor holds the lock only while publishing a completed sample.
+    let Ok(sample) = shared.read().map(|sample| sample.clone()) else {
+        return Target::Unavailable("focus_sample_lock_failed");
+    };
     let needs_bundle = !settings.bundles.is_empty() || !settings.targets.is_empty();
-    let (pid, bundle) = foreground(needs_bundle)?;
-    if sample.pid != pid
-        || sample.time.elapsed() > MAX_SAMPLE_AGE
-        || invalid_before.is_some_and(|time| sample.time < time)
-    {
-        return None;
+    let Some(foreground) = foreground(needs_bundle) else {
+        return Target::Unavailable("foreground_app_unavailable");
+    };
+    classify_target(
+        settings,
+        &sample,
+        foreground,
+        invalid_before,
+        Instant::now(),
+    )
+}
+
+fn classify_target(
+    settings: &Settings,
+    sample: &FocusSample,
+    (pid, bundle): (i32, Option<String>),
+    invalid_before: Option<Instant>,
+    now: Instant,
+) -> Target {
+    let Some(last) = &sample.last else {
+        return Target::Unavailable("no_focus_sample");
+    };
+    if last.pid != pid {
+        return Target::Unavailable("foreground_pid_mismatch");
     }
-    if needs_bundle {
-        let bundle = bundle?;
+    if now.duration_since(last.time) > MAX_SAMPLE_AGE {
+        return Target::Unavailable("focus_sample_stale");
+    }
+    if invalid_before.is_some_and(|time| last.time < time) {
+        return Target::Unavailable("focus_sample_predates_invalidation");
+    }
+    if !settings.bundles.is_empty() || !settings.targets.is_empty() {
+        let Some(bundle) = bundle else {
+            return Target::Unavailable("foreground_bundle_unavailable");
+        };
         if settings.bundles.contains(&bundle.to_lowercase()) {
-            return None;
+            return Target::Unavailable("foreground_bundle_excluded");
         }
         for rule in settings.targets.iter().filter(|rule| rule.app == bundle) {
-            if rule.title.is_empty() || sample.title.as_deref()?.contains(&rule.title) {
-                return None;
+            if rule.title.is_empty() {
+                return Target::Unavailable("foreground_target_excluded");
+            }
+            let Some(title) = last.title.as_deref() else {
+                return Target::Unavailable("focused_window_title_unavailable");
+            };
+            if title.contains(&rule.title) {
+                return Target::Unavailable("foreground_target_excluded");
             }
         }
     }
     if !settings.titles.is_empty() {
-        let title = sample.title.as_ref()?.to_lowercase();
+        let Some(title) = last.title.as_ref().map(|title| title.to_lowercase()) else {
+            return Target::Unavailable("focused_window_title_unavailable");
+        };
         if settings.titles.iter().any(|rule| title.contains(rule)) {
-            return None;
+            return Target::Unavailable("focused_window_title_excluded");
         }
     }
-    Some((pid, sample.focus))
+    let focus = (pid, last.focus);
+    if let Some(failure) = sample.failure {
+        let until = failure.deadline();
+        if now < until {
+            Target::Unverified {
+                focus,
+                until,
+                reason: failure.reason,
+            }
+        } else {
+            Target::Unavailable("focus_grace_expired")
+        }
+    } else {
+        Target::Confirmed(focus)
+    }
 }
 
 fn parse_live(text: &str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>> {
@@ -777,7 +943,6 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         None
     };
     eprintln!("Kikyo2 running. Ctrl+C to stop.");
-    let mut sample = None;
     let mut source_id = input_source();
     let mut next_probe = Instant::now();
     while !state.tap_disabled {
@@ -810,26 +975,22 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             state.replace(update.planes);
             tray.set_layout_label(&update.layout_label);
         }
-        if let Ok(latest) = shared.try_read() {
-            sample = latest.clone();
-        }
         let now = Instant::now();
         if now >= next_probe {
             source_id = input_source();
             next_probe = now + PROBE_INTERVAL;
         }
-        let target = current_target(&state.settings, sample.as_ref(), state.invalid_before);
-        state.update(target, source_id.clone());
+        let target = current_target(&state.settings, &shared, state.invalid_before);
+        state.observe_target(target, source_id.clone(), Instant::now());
         state.step(Input::Clock, false);
-        if let Some((pid, _)) = target
+        if let Target::Confirmed((pid, _)) = target
             && !state.out.is_empty()
         {
             // Re-read source and focus before posting, including changes that
             // occurred between the callback and this part of the run loop.
-            let latest = shared.try_read().ok().and_then(|value| value.clone());
             source_id = input_source();
-            let checked = current_target(&state.settings, latest.as_ref(), state.invalid_before);
-            state.update(checked, source_id.clone());
+            let checked = current_target(&state.settings, &shared, state.invalid_before);
+            state.observe_target(checked, source_id.clone(), Instant::now());
             if checked == target {
                 let trace = state.typing.delivery_ticket();
                 let (requested, posted) = post_output(pid, std::mem::take(&mut state.out));
@@ -854,6 +1015,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .map_or(PROBE_INTERVAL, |deadline| {
                 Duration::from_micros(deadline.saturating_sub(state.now())).min(PROBE_INTERVAL)
             });
+        let wait = state.focus_unverified_until.map_or(wait, |until| {
+            wait.min(until.saturating_duration_since(Instant::now()))
+        });
         // A nonzero wait lets the run loop deliver new events at an exact deadline.
         if source.is_some() {
             if matches!(
@@ -910,7 +1074,7 @@ mod tests {
         .unwrap();
         let base = settings.selection.read(None).unwrap().compile().unwrap();
         let mut state = Runtime::new(settings, planes);
-        state.update(Some((10, 1)), None);
+        state.observe_target(Target::Confirmed((10, 1)), None, Instant::now());
         let left = keys::modifier_side(0x3a).unwrap();
         let right = keys::modifier_side(0x3d).unwrap();
         assert!(state.modifier_changed(0x3a, ALT | left, 10));
@@ -922,9 +1086,246 @@ mod tests {
         assert_eq!(state.captured_modifiers, 0);
         assert!(state.out.is_empty());
         assert!(!state.modifier_changed(0x3d, 0, 10));
-        state.update(Some((10, 1)), None);
+        state.observe_target(Target::Confirmed((10, 1)), None, Instant::now());
         assert!(state.context.enabled);
         assert!(!state.modifier_changed(0x3a, ALT | left, 10));
+    }
+
+    #[test]
+    fn shingeta_nyuu_survives_a_transient_ax_failure_from_diagnostic() {
+        use kikyo_core::Timing;
+
+        // Relative microseconds from the first O-down in the macOS 0.1.3
+        // diagnostic. The second run has the same gap after にゅ, before J-down.
+        for (t_down, j_down, t_up, o_up, gap_start, recovery, j_up) in [
+            (81, 84_590, 95_586, 100_050, 115_765, 131_880, 213_952),
+            (2_226, 318_005, 114_259, 92_264, 130_175, 146_687, 435_353),
+        ] {
+            let mut scenarios = vec![
+                (1, recovery, j_up),
+                (2, recovery, j_up),
+                (1, recovery + 60_000, j_up),
+            ];
+            if j_down < gap_start {
+                // Also exercise a release during the gap, before output may be posted.
+                scenarios.extend([(1, recovery, gap_start + 1), (2, recovery, gap_start + 1)]);
+            }
+            for (recovered_focus, recovery_at, release_at) in scenarios {
+                let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
+                let mut planes = settings.selection.read(None).unwrap().compile().unwrap();
+                planes.timing = Timing::Lead {
+                    maximum_percent: 50,
+                };
+                let mut state = Runtime::new(settings, planes);
+                let start = Instant::now();
+                let mut sample = FocusSample::default();
+                let focus_sample = |at, focus| FocusSample {
+                    last: Some(Sample {
+                        pid: 10,
+                        focus,
+                        title: None,
+                        time: start + Duration::from_micros(at),
+                    }),
+                    failure: None,
+                };
+                let observe = |state: &mut Runtime, sample: &FocusSample, at| {
+                    let now = start + Duration::from_micros(at);
+                    let target = classify_target(&state.settings, sample, (10, None), None, now);
+                    state.observe_target(target, None, now);
+                    target
+                };
+                let mut events = [
+                    (0, Some(Input::Down(Key(24)))),
+                    (t_down, Some(Input::Down(Key(20)))),
+                    (j_down, Some(Input::Down(Key(36)))),
+                    (t_up, Some(Input::Up(Key(20)))),
+                    (o_up, Some(Input::Up(Key(24)))),
+                    (gap_start, None),
+                    (recovery_at, None),
+                    (release_at, Some(Input::Up(Key(36)))),
+                ];
+                events.sort_by_key(|event| event.0);
+                for (at, input) in events {
+                    if at == gap_start {
+                        assert_eq!(output_chars(&state.out), "nilyu");
+                        state.out.clear(); // The diagnostic records posting before the gap.
+                        sample.failure = Some(FocusFailure {
+                            since: start + Duration::from_micros(at),
+                            reason: "ax_focused_control_unavailable",
+                        });
+                        assert!(matches!(
+                            observe(&mut state, &sample, at),
+                            Target::Unverified { .. }
+                        ));
+                    } else if at == recovery_at {
+                        sample = focus_sample(at, recovered_focus);
+                        assert!(matches!(
+                            observe(&mut state, &sample, at),
+                            Target::Confirmed(_)
+                        ));
+                    } else {
+                        if sample.failure.is_none() {
+                            let focus = sample.last.as_ref().map_or(1, |last| last.focus);
+                            sample = focus_sample(at, focus);
+                            observe(&mut state, &sample, at);
+                        }
+                        assert!(state.step_at(at, input.unwrap(), true));
+                        if at == release_at && at < recovery_at {
+                            assert_eq!(output_chars(&state.out), "u");
+                            assert!(matches!(
+                                observe(&mut state, &sample, at),
+                                Target::Unverified { .. }
+                            ));
+                        }
+                    }
+                }
+                let same_focus_in_time = recovered_focus == 1 && recovery_at == recovery;
+                let expected = if j_down > recovery_at || same_focus_in_time {
+                    "u"
+                } else {
+                    ""
+                };
+                assert_eq!(output_chars(&state.out), expected);
+            }
+        }
+    }
+
+    fn output_chars(output: &[Output]) -> String {
+        output
+            .iter()
+            .flat_map(|item| {
+                let Output::Sequence(strokes) = item else {
+                    panic!("expected a sequence")
+                };
+                strokes.iter().map(|stroke| {
+                    let KeySpec::Char(c) = stroke.key else {
+                        panic!("expected a character")
+                    };
+                    c
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn shingeta_ku_gets_the_full_grace_period_after_ax_failure() {
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
+        let mut planes = settings.selection.read(None).unwrap().compile().unwrap();
+        planes.timing = kikyo_core::Timing::Lead {
+            maximum_percent: 50,
+        };
+        let mut state = Runtime::new(settings, planes);
+
+        // Relative times from H-down in the diagnostic for にゅうりょく.
+        let start = Instant::now();
+        let at = |us| start + Duration::from_micros(us);
+        let mut sample = FocusSample {
+            last: Some(Sample {
+                pid: 10,
+                focus: 1,
+                title: None,
+                // The report omits AX timestamps. Use an age that reproduces
+                // the old deadline expiring just before the 13.744 ms recovery.
+                time: start - Duration::from_micros(13_000),
+            }),
+            failure: None,
+        };
+        let observe = |state: &mut Runtime, sample: &FocusSample, now| {
+            let target = classify_target(&state.settings, sample, (10, None), None, now);
+            state.observe_target(target, None, now);
+            target
+        };
+        observe(&mut state, &sample, at(0));
+        assert!(state.step_at(0, Input::Down(Key(35)), true));
+        assert!(state.out.is_empty());
+
+        sample.failure = Some(FocusFailure {
+            since: at(33_979),
+            reason: "ax_focused_control_unavailable",
+        });
+        let target = observe(&mut state, &sample, at(33_979));
+        assert!(matches!(target, Target::Unverified { until, .. } if until == at(93_979)));
+        let generation = state.context.generation;
+
+        sample.last.as_mut().unwrap().time = at(47_723);
+        sample.failure = None;
+        observe(&mut state, &sample, at(47_723));
+        assert_eq!(state.context.generation, generation);
+        assert!(state.step_at(94_952, Input::Up(Key(35)), true));
+        assert_eq!(output_chars(&state.out), "ku");
+    }
+
+    #[test]
+    fn diagnostic_records_focus_hold_transitions_and_cancellation_reason() {
+        use crate::telemetry;
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory =
+            std::env::temp_dir().join(format!("kikyo-focus-{}-{stamp}", std::process::id()));
+        std::fs::create_dir(&directory).unwrap();
+        let config = directory.join("settings.ini");
+        std::fs::write(&config, "").unwrap();
+
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
+        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.typing.start_statistics(&config);
+        telemetry::settings(&config, "statistics-trace-start").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(6);
+        let wait_for = |field: &str| {
+            while telemetry::settings(&config, "statistics-read").unwrap()[field] != true {
+                assert!(Instant::now() < deadline, "worker did not publish {field}");
+                thread::sleep(Duration::from_millis(15));
+            }
+        };
+        wait_for("diagnosticRecording");
+
+        let now = Instant::now();
+        let focus = (10, 1);
+        let confirmed = Target::Confirmed(focus);
+        let unverified = Target::Unverified {
+            focus,
+            until: now + FOCUS_GRACE,
+            reason: "ax_focused_window_unavailable",
+        };
+        for target in [
+            confirmed,
+            unverified,
+            unverified,
+            confirmed,
+            unverified,
+            Target::Unavailable("foreground_app_unavailable"),
+        ] {
+            state.observe_target(target, None, now);
+        }
+        telemetry::settings(&config, "statistics-trace-stop").unwrap();
+        wait_for("diagnosticReady");
+        let report = serde_json::to_value(telemetry::diagnostic_report(&config).unwrap()).unwrap();
+        let statuses: Vec<_> = report["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "adapter")
+            .map(|event| event["status"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            statuses,
+            [
+                "focus_confirmed",
+                "focus_hold_started",
+                "ax_focused_window_unavailable",
+                "focus_hold_resumed",
+                "focus_hold_started",
+                "ax_focused_window_unavailable",
+                "focus_hold_cancelled",
+                "foreground_app_unavailable",
+            ]
+        );
+        drop(state);
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
@@ -932,7 +1333,7 @@ mod tests {
         let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
         let planes = settings.selection.read(None).unwrap().compile().unwrap();
         let mut state = Runtime::new(settings, planes);
-        state.update(Some((10, 1)), None);
+        state.observe_target(Target::Confirmed((10, 1)), None, Instant::now());
         assert!(state.keyboard(0x00, 0, false, false, 10));
         assert!(state.out.is_empty());
         assert!(state.keyboard(0x00, 0, true, false, 11));

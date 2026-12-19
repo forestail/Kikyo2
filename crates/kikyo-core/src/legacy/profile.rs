@@ -4,7 +4,7 @@ use crate::Timing;
 
 use super::{Location, ReadError, error};
 
-pub(super) const PREFIX: &str = ";@kikyo2";
+pub const PROFILE_SECTION: &str = "[桔梗設定]";
 const MODE: &str = "timing.mode";
 const OVERLAP: &str = "timing.overlap_min_percent";
 const LEAD: &str = "timing.lead_max_percent";
@@ -25,7 +25,7 @@ pub struct ProfileOptions {
 }
 
 impl ProfileOptions {
-    /// Parse the same fields as a .kky v1 profile from a settings container
+    /// Parse the same fields as a .kky profile from a settings container
     /// that supplies its own syntax and source positions.
     pub fn from_entries<'a>(
         entries: impl IntoIterator<Item = (&'a str, &'a str, Location)>,
@@ -77,47 +77,15 @@ pub enum ThumbTap {
 
 #[derive(Default)]
 pub(super) struct Directives<'a> {
-    version: Option<Location>,
     entries: BTreeMap<&'a str, (&'a str, Location)>,
 }
 
 impl<'a> Directives<'a> {
-    pub(super) fn push(&mut self, rest: &'a str, at: Location) -> Result<(), ReadError> {
-        let invalid = |message: &str| error(at.line, at.column, message);
-        if !rest.starts_with([' ', '\t']) {
-            return Err(invalid("expected a space or tab after ;@kikyo2"));
-        }
-        let (key, value) = rest
+    pub(super) fn push(&mut self, line: &'a str, at: Location) -> Result<(), ReadError> {
+        let (key, value) = line
             .split_once('=')
-            .ok_or_else(|| invalid("expected key=value"))?;
-        let key = key.trim();
-        let value = value.trim();
-        let location = Location {
-            line: at.line,
-            column: at.column + PREFIX.len() + rest.len() - rest.trim_start().len(),
-        };
-        if key == "version" {
-            if self.version.is_some() {
-                return Err(error(location.line, location.column, "duplicate version"));
-            }
-            if value != "1" {
-                return Err(error(
-                    location.line,
-                    location.column,
-                    "unsupported Kikyo2 profile version",
-                ));
-            }
-            self.version = Some(location);
-            return Ok(());
-        }
-        if self.version.is_none() {
-            return Err(error(
-                location.line,
-                location.column,
-                "the first Kikyo2 directive must set version=1",
-            ));
-        }
-        self.setting(key, value, location)
+            .ok_or_else(|| error(at.line, at.column, "expected key=value"))?;
+        self.setting(key.trim(), value.trim(), at)
     }
 
     fn setting(

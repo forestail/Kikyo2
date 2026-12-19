@@ -611,7 +611,7 @@ mod tests {
         let output = files.0.join("result.ini");
         let layout = files.0.join("file.kky");
         let old_layout = files.0.join("old.yab");
-        let kky = "[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=70\n";
+        let kky = "[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n[桔梗設定]\ntiming.mode=lead\ntiming.lead_max_percent=70\n";
         let yab = include_bytes!("../../../layout/NICOLA.yab");
         fs::write(&layout, kky).unwrap();
         fs::write(&old_layout, yab).unwrap();

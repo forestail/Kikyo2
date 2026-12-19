@@ -324,8 +324,8 @@ C終,"／",無,Cｓ,／,無,無,無,無,無,無,無
 せ,め,に,ま,ち,や,の,も,つ,ふ,＊,｛
 ほ,ひ,を,，,ぬ,お,．入,む,わ,れ,＿
 
-;@kikyo2 version=1
-;@kikyo2 character.continuous=true
-;@kikyo2 thumb.left.key=space
-;@kikyo2 thumb.left.mode=held
-;@kikyo2 thumb.left.tap=space
+[桔梗設定]
+character.continuous=true
+thumb.left.key=space
+thumb.left.mode=held
+thumb.left.tap=space

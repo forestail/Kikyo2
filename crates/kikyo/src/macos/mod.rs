@@ -1064,8 +1064,8 @@ mod tests {
             path: "extended.kky".into(),
             bytes: concat!(
                 "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n",
-                ";@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n",
-                ";@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=space\n",
+                "[桔梗設定]\nthumb.ext1.key=extended1\n",
+                "thumb.ext1.mode=held\nthumb.ext1.tap=space\n",
             )
             .as_bytes()
             .to_vec(),

@@ -73,6 +73,11 @@ impl Typing {
         self.engine.next_deadline()
     }
 
+    #[cfg(target_os = "windows")]
+    pub fn has_pending_presses(&self) -> bool {
+        self.engine.has_pending_presses()
+    }
+
     pub fn replace(&mut self, planes: Planes) {
         self.diagnostic_planes = Arc::new(planes.clone());
         self.record_change(|| Event::Replace {
@@ -489,13 +494,13 @@ mod tests {
     const RETURN: Key = physical_key(0x1c, false);
     const TABLE: &str =
         "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n[ローマ字右親指シフト]\nc\n";
-    const LEFT: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=held\n;@kikyo2 thumb.left.tap=native\n;@kikyo2 thumb.left.repeat=true\n";
-    const RIGHT: &str = ";@kikyo2 thumb.right.key=henkan\n;@kikyo2 thumb.right.mode=held\n";
+    const LEFT: &str = "thumb.left.key=space\nthumb.left.mode=held\nthumb.left.tap=native\nthumb.left.repeat=true\n";
+    const RIGHT: &str = "thumb.right.key=henkan\nthumb.right.mode=held\n";
 
     fn compile(options: &str) -> Result<Planes, String> {
         Snapshot::File {
             path: "test.kky".into(),
-            bytes: format!("{TABLE};@kikyo2 version=1\n{options}").into_bytes(),
+            bytes: format!("{TABLE}[桔梗設定]\n{options}").into_bytes(),
         }
         .compile()
     }
@@ -679,7 +684,7 @@ mod tests {
 
     #[test]
     fn repeat_policy_preserves_original_down_and_up_and_ignores_noncharacters() {
-        let disabled = ";@kikyo2 character.repeat_assigned=false\n;@kikyo2 character.repeat_unassigned=false\n";
+        let disabled = "character.repeat_assigned=false\ncharacter.repeat_unassigned=false\n";
         let mut typing = Typing::new(compile(disabled).unwrap(), ACTIVE);
         assert_eq!(
             send(&mut typing, ACTIVE, 0, Input::Down(ONE)),
@@ -745,15 +750,10 @@ mod tests {
                 matches!(compile(&options), Err(error) if error.contains(fragment) && error.starts_with("test.kky: "))
             );
         }
-        assert!(
-            compile(";@kikyo2 thumb.left.key=none")
-                .unwrap()
-                .thumbs
-                .is_empty()
-        );
+        assert!(compile("thumb.left.key=none").unwrap().thumbs.is_empty());
     }
 
-    const PREFIX: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=prefix\n";
+    const PREFIX: &str = "thumb.left.key=space\nthumb.left.mode=prefix\n";
 
     #[test]
     fn prefix_skips_unassigned_key_and_consumes_only_one_match() {
@@ -775,7 +775,7 @@ mod tests {
         let table = "[ローマ字シフト無し]\na,b,c,d\n[ローマ字左親指シフト]\nx,,\"\"\n<1>\n,y\n";
         let snapshot = Snapshot::File {
             path: "prefix.kky".into(),
-            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}{FIXED}").into_bytes(),
+            bytes: format!("{table}[桔梗設定]\n{PREFIX}{FIXED}").into_bytes(),
         };
         let three = physical_key(0x04, false);
         let four = physical_key(0x05, false);
@@ -837,7 +837,7 @@ mod tests {
         let table = "[ローマ字シフト無し]\na,b,c\n[ローマ字左親指シフト]\nx,z\n<1>\n,,y\n";
         let snapshot = Snapshot::File {
             path: "prefix.kky".into(),
-            bytes: format!("{table};@kikyo2 version=1\n{PREFIX}").into_bytes(),
+            bytes: format!("{table}[桔梗設定]\n{PREFIX}").into_bytes(),
         };
         let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
         send(&mut typing, ACTIVE, 0, Input::Down(SPACE));
@@ -858,8 +858,8 @@ mod tests {
         );
     }
 
-    const CHORD: &str = ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native\n";
-    const FIXED: &str = ";@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n";
+    const CHORD: &str = "thumb.left.key=space\nthumb.left.mode=chord\nthumb.left.tap=native\n";
+    const FIXED: &str = "timing.mode=fixed\ntiming.max_skew_ms=25\ntiming.min_overlap_ms=5\n";
 
     #[test]
     fn bundled_thumb_layouts_accept_both_press_orders() {
@@ -970,8 +970,8 @@ mod tests {
         let right = RIGHT.replace("mode=held", "mode=continuous");
         for timing in [
             FIXED,
-            ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n",
-            ";@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=50\n",
+            "timing.mode=overlap\ntiming.overlap_min_percent=50\n",
+            "timing.mode=lead\ntiming.lead_max_percent=50\n",
         ] {
             let planes = compile(&format!("{left}{right}{timing}")).unwrap();
             for (thumb, shifted) in [(SPACE, 'b'), (CONVERT, 'c')] {
@@ -1019,7 +1019,7 @@ mod tests {
     fn continuous_thumb_needs_enough_overlap_when_the_letter_releases_first() {
         let options = CHORD.replace("mode=chord", "mode=continuous");
         let planes = compile(&format!(
-            "{options};@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50"
+            "{options}timing.mode=overlap\ntiming.overlap_min_percent=50"
         ))
         .unwrap();
         let mut typing = Typing::new(planes, ACTIVE);
@@ -1098,7 +1098,7 @@ mod tests {
 
     #[test]
     fn timed_thumb_uses_the_selected_ratio_and_drops_tap_on_profile_change() {
-        let ratio = ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n";
+        let ratio = "timing.mode=overlap\ntiming.overlap_min_percent=50\n";
         let mut typing = Typing::new(compile(&format!("{CHORD}{ratio}")).unwrap(), ACTIVE);
         for (time, input, expected) in [
             (0, Input::Down(ONE), vec![]),
@@ -1123,13 +1123,12 @@ mod tests {
     #[test]
     fn virtual_thumb_aliases_use_the_existing_held_and_prefix_paths() {
         let table = "[機能キー]\nF1,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n";
-        let settings = ";@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n";
+        let settings = "[桔梗設定]\nthumb.ext1.key=extended1\n";
         let f1 = physical_key(0x3b, false);
         for (mode, trigger_mode) in [("held", false), ("prefix", true), ("chord", false)] {
             let snapshot = Snapshot::File {
                 path: "extended.kky".into(),
-                bytes: format!("{table}{settings}{FIXED};@kikyo2 thumb.ext1.mode={mode}")
-                    .into_bytes(),
+                bytes: format!("{table}{settings}{FIXED}thumb.ext1.mode={mode}").into_bytes(),
             };
             let mut typing = Typing::new(snapshot.compile().unwrap(), ACTIVE);
             assert!(send(&mut typing, ACTIVE, 0, Input::Down(f1)).0);
@@ -1145,23 +1144,20 @@ mod tests {
         }
         let invalid = Snapshot::File {
             path: "extended.kky".into(),
-            bytes: format!(
-                "{table}{settings};@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=native"
-            )
-            .into_bytes(),
+            bytes: format!("{table}{settings}thumb.ext1.mode=held\nthumb.ext1.tap=native")
+                .into_bytes(),
         };
         assert!(matches!(invalid.compile(), Err(error) if error.contains("cannot use tap=native")));
     }
 
-    const THUMB_REPEAT: &str =
-        ";@kikyo2 thumb.left.repeat=true\n;@kikyo2 character.repeat_assigned=false\n";
+    const THUMB_REPEAT: &str = "thumb.left.repeat=true\ncharacter.repeat_assigned=false\n";
 
     #[test]
     fn timed_thumb_repeats_without_extra_release_output_in_all_timing_modes() {
         for timing in [
             FIXED,
-            ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n",
-            ";@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=50\n",
+            "timing.mode=overlap\ntiming.overlap_min_percent=50\n",
+            "timing.mode=lead\ntiming.lead_max_percent=50\n",
         ] {
             let planes = compile(&format!("{CHORD}{THUMB_REPEAT}{timing}")).unwrap();
             let mut typing = Typing::new(planes, ACTIVE);
@@ -1181,7 +1177,7 @@ mod tests {
 
     #[test]
     fn timed_thumb_repeat_preserves_a_chord_waiting_for_release() {
-        let ratio = ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n";
+        let ratio = "timing.mode=overlap\ntiming.overlap_min_percent=50\n";
         let mut typing = Typing::new(
             compile(&format!("{CHORD}{THUMB_REPEAT}{ratio}")).unwrap(),
             ACTIVE,

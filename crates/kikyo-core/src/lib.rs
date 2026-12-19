@@ -252,6 +252,12 @@ impl<A> Engine<A> {
         self.held.is_empty() && self.presses.is_empty() && !self.armed
     }
 
+    pub fn has_pending_presses(&self) -> bool {
+        self.presses
+            .values()
+            .any(|press| matches!(press.state, State::Pending | State::ReleaseTap(_)))
+    }
+
     pub fn layout(&self) -> &Layout<A> {
         &self.layout
     }

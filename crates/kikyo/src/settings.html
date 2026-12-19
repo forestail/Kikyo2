@@ -113,7 +113,39 @@
       text-overflow: ellipsis;
     }
 
+    .nav-groups {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .nav-highlight {
+      position: absolute;
+      top: 0;
+      left: 0;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0;
+      will-change: transform, width, height;
+    }
+
+    .nav-highlight.is-ready {
+      opacity: 1;
+    }
+
+    .nav-highlight.is-animated {
+      transition:
+        transform 190ms cubic-bezier(0.22, 1, 0.36, 1),
+        width 190ms cubic-bezier(0.22, 1, 0.36, 1),
+        height 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
     .nav-group {
+      position: relative;
+      z-index: 1;
       margin-top: 14px;
     }
 
@@ -147,7 +179,7 @@
       transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
     }
 
-    .nav-btn:hover {
+    .nav-btn:hover:not(.active) {
       background: var(--bg-hover);
       color: var(--text-primary);
     }
@@ -162,6 +194,11 @@
       color: var(--accent-text);
       font-weight: 600;
       border-color: var(--accent-border);
+    }
+
+    .nav-groups.has-highlight .nav-btn.active {
+      background: transparent;
+      border-color: transparent;
     }
 
     .nav-btn svg {
@@ -2178,6 +2215,10 @@
       font-size: 12.5px;
     }
 
+    .kplane .chord-adder {
+      padding: 8px 11px;
+    }
+
     .ksec-body {
       padding: 12px 14px 14px;
       display: block;
@@ -2964,81 +3005,85 @@
       <span class="brand-name">桔梗（Kikyo2）</span>
     </div>
 
-    <div class="nav-group">
-      <div class="nav-group-label">配列と打鍵</div>
-      <div class="nav-list">
-        <button class="nav-btn active" data-page="layout">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="2" y="5" width="20" height="14" rx="2.5" />
-            <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8" />
-          </svg>
-          <span>配列</span>
-        </button>
-        <button class="nav-btn" data-page="timing">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="13" r="8" />
-            <path d="M10 2h4M12 5V2M12 13l3-3.5" />
-          </svg>
-          <span>同時打鍵</span>
-        </button>
-        <button class="nav-btn" data-page="shift">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
-          </svg>
-          <span>シフトキー</span>
-        </button>
-      </div>
-    </div>
+    <div class="nav-groups">
+      <div class="nav-highlight" id="nav-highlight" aria-hidden="true"></div>
 
-    <div class="nav-group">
-      <div class="nav-group-label">動作環境</div>
-      <div class="nav-list">
-        <button class="nav-btn" data-page="startup">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 2v9M6.2 5.4a8.5 8.5 0 1 0 11.6 0" />
-          </svg>
-          <span>起動・IME</span>
-        </button>
-        <button class="nav-btn" data-page="exclusions">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
-            <path d="M9.5 12h5" />
-          </svg>
-          <span>除外設定</span>
-        </button>
+      <div class="nav-group">
+        <div class="nav-group-label">配列と打鍵</div>
+        <div class="nav-list">
+          <button class="nav-btn active" data-page="layout">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="2" y="5" width="20" height="14" rx="2.5" />
+              <path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12.5h.01M10 12.5h.01M14 12.5h.01M18 12.5h.01M8 16h8" />
+            </svg>
+            <span>配列</span>
+          </button>
+          <button class="nav-btn" data-page="timing">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" />
+              <path d="M10 2h4M12 5V2M12 13l3-3.5" />
+            </svg>
+            <span>同時打鍵</span>
+          </button>
+          <button class="nav-btn" data-page="shift">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
+            </svg>
+            <span>シフトキー</span>
+          </button>
+        </div>
       </div>
-    </div>
 
-    <div class="nav-group">
-      <div class="nav-group-label">分析と管理</div>
-      <div class="nav-list">
-        <button class="nav-btn" data-page="statistics">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
-          </svg>
-          <span>統計・打鍵診断</span>
-        </button>
-        <button class="nav-btn" data-page="advanced">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
-            <circle cx="11" cy="7" r="2" />
-            <circle cx="16" cy="17" r="2" />
-          </svg>
-          <span>詳細設定 (INI)</span>
-        </button>
+      <div class="nav-group">
+        <div class="nav-group-label">動作環境</div>
+        <div class="nav-list">
+          <button class="nav-btn" data-page="startup">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2v9M6.2 5.4a8.5 8.5 0 1 0 11.6 0" />
+            </svg>
+            <span>起動・IME</span>
+          </button>
+          <button class="nav-btn" data-page="exclusions">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+              <path d="M9.5 12h5" />
+            </svg>
+            <span>除外設定</span>
+          </button>
+        </div>
       </div>
-    </div>
 
-    <div class="nav-group">
-      <div class="nav-group-label">情報</div>
-      <div class="nav-list">
-        <button class="nav-btn" data-page="about">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 16v-4M12 8h.01" />
-          </svg>
-          <span>桔梗について</span>
-        </button>
+      <div class="nav-group">
+        <div class="nav-group-label">分析と管理</div>
+        <div class="nav-list">
+          <button class="nav-btn" data-page="statistics">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 19h16M7 16v-5M12 16V7M17 16v-8" />
+            </svg>
+            <span>統計・打鍵診断</span>
+          </button>
+          <button class="nav-btn" data-page="advanced">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 7h6m4 0h8M3 17h11m4 0h3" />
+              <circle cx="11" cy="7" r="2" />
+              <circle cx="16" cy="17" r="2" />
+            </svg>
+            <span>詳細設定 (INI)</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="nav-group">
+        <div class="nav-group-label">情報</div>
+        <div class="nav-list">
+          <button class="nav-btn" data-page="about">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 16v-4M12 8h.01" />
+            </svg>
+            <span>桔梗について</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -3083,6 +3128,60 @@
     const statusBox = $("output");
     const statusDot = $("#status-dot");
     const tabs = [...document.querySelectorAll("aside .nav-btn")];
+    const navGroups = $(".nav-groups");
+    const navHighlight = $("#nav-highlight");
+    let navHighlightReady = false;
+    let lastNavHighlightRect = null;
+
+    function updateNavHighlight(animate = true) {
+      if (!navGroups || !navHighlight) return;
+      const activeTab = tabs.find((t) => t.classList.contains("active"));
+      if (!activeTab) return;
+      const navRect = navGroups.getBoundingClientRect();
+      const tabRect = activeTab.getBoundingClientRect();
+      if (!tabRect.width || !tabRect.height) return;
+
+      const x = tabRect.left - navRect.left;
+      const y = tabRect.top - navRect.top;
+      const w = tabRect.width;
+      const h = tabRect.height;
+
+      if (
+        navHighlightReady &&
+        lastNavHighlightRect &&
+        Math.abs(lastNavHighlightRect.x - x) < 0.5 &&
+        Math.abs(lastNavHighlightRect.y - y) < 0.5 &&
+        Math.abs(lastNavHighlightRect.w - w) < 0.5 &&
+        Math.abs(lastNavHighlightRect.h - h) < 0.5
+      ) {
+        return;
+      }
+
+      const reducedMotion =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const shouldAnimate = animate && navHighlightReady && !reducedMotion;
+
+      if (shouldAnimate) {
+        if (!navHighlight.classList.contains("is-animated")) {
+          navHighlight.classList.add("is-animated");
+          void navHighlight.offsetWidth;
+        }
+      } else {
+        navHighlight.classList.remove("is-animated");
+      }
+
+      navHighlight.style.width = `${w}px`;
+      navHighlight.style.height = `${h}px`;
+      navHighlight.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      lastNavHighlightRect = { x, y, w, h };
+
+      if (!navHighlightReady) {
+        navHighlightReady = true;
+        navHighlight.classList.add("is-ready");
+        navGroups.classList.add("has-highlight");
+      }
+    }
 
     let pending = "";
     let startup = false;
@@ -4226,6 +4325,54 @@
       return modifiers.map((m) => `<${m}>`).join("");
     }
 
+    function sameChordKeySet(a, b) {
+      if (!a || !b || a.length !== b.length) return false;
+      const counts = new Map();
+      for (const key of a) counts.set(key, (counts.get(key) || 0) + 1);
+      for (const key of b) {
+        const count = counts.get(key);
+        if (!count) return false;
+        if (count === 1) counts.delete(key);
+        else counts.set(key, count - 1);
+      }
+      return counts.size === 0;
+    }
+
+    function sameExactModifiers(a, b) {
+      return (
+        Array.isArray(a) &&
+        Array.isArray(b) &&
+        a.length === b.length &&
+        a.every((m, i) => m === b[i])
+      );
+    }
+
+    function findDuplicateChordPlane(sec, modifiers, excludePlane = null) {
+      if (!sec?.planes || !modifiers?.length) return null;
+      return (
+        sec.planes.find(
+          (p) =>
+            p !== excludePlane &&
+            p.modifiers.length > 0 &&
+            sameChordKeySet(p.modifiers, modifiers),
+        ) || null
+      );
+    }
+
+    function formatDuplicatePlaneMessage(
+      secName,
+      nextModifiers,
+      existingPlane,
+      actionLabel,
+    ) {
+      const nextLabel = formatPlaneLabel(nextModifiers);
+      const existingLabel = formatPlaneLabel(existingPlane.modifiers);
+      if (nextLabel === existingLabel) {
+        return `[${secName}] に同時打鍵面 ${nextLabel} はすでに存在するため${actionLabel}できません。`;
+      }
+      return `[${secName}] には同じ組み合わせの同時打鍵面 ${existingLabel} がすでに存在するため、${nextLabel} に${actionLabel}できません。`;
+    }
+
     function countAssignedCells(plane) {
       let count = 0;
       for (const row of plane.rows) {
@@ -4661,6 +4808,23 @@
             )
           ) {
             message(`セクション [${secName}] はすでに存在します`, "error");
+            return;
+          }
+          const conflictPrefix = normalized.startsWith("ローマ字")
+            ? "かな"
+            : normalized.startsWith("かな")
+              ? "ローマ字"
+              : "";
+          if (
+            conflictPrefix &&
+            activeModel.sections.some((s) =>
+              compactName(s.name).startsWith(conflictPrefix),
+            )
+          ) {
+            message(
+              `[${secName}] は追加できません。同じ配列定義ファイルにローマ字配列面とかな配列面は混在できません。`,
+              "error",
+            );
             return;
           }
           // Ensure blank line before newly added section if there is prior content
@@ -5271,6 +5435,89 @@
             const secActions = el(secHead, "div", { class: "ksec-head-actions" });
             let chordAdderEl = null;
 
+            const renderChordKeyBar = (
+              container,
+              mods,
+              {
+                submitLabel,
+                cancelLabel,
+                isSubmitDisabled,
+                onUpdate,
+                onSubmit,
+                onCancel,
+              },
+            ) => {
+              container.replaceChildren();
+              el(container, "span", { class: "table-toolbar-label" }, "同時打鍵キー:");
+              const tagsWrap = el(container, "div", {
+                class: "chord-adder-tags",
+              });
+              if (mods.length === 0) {
+                el(
+                  tagsWrap,
+                  "span",
+                  { class: "setting-hint", style: { marginTop: "0" } },
+                  "（未選択）",
+                );
+              } else {
+                mods.forEach((mod, idx) => {
+                  const tag = el(tagsWrap, "span", {
+                    class: "chord-adder-tag",
+                  });
+                  el(tag, "span", {}, `<${mod}>`);
+                  const rm = el(
+                    tag,
+                    "button",
+                    { type: "button", "aria-label": `${mod} を外す` },
+                    "×",
+                  );
+                  rm.onclick = () => {
+                    mods.splice(idx, 1);
+                    onUpdate();
+                  };
+                });
+              }
+
+              const keySel = el(container, "select", {
+                class: "select",
+                "aria-label": "同時打鍵に追加するキー",
+              });
+              keySel.add(new Option("キーを選択…", ""));
+              for (const name of guide.keyNames) {
+                if (mods.includes(name)) continue;
+                const label =
+                  name.length === 1 && name >= "a" && name <= "z"
+                    ? `${name.toUpperCase()} (<${name}>)`
+                    : `<${name}>`;
+                keySel.add(new Option(label, name));
+              }
+              keySel.onchange = () => {
+                if (keySel.value && !mods.includes(keySel.value)) {
+                  mods.push(keySel.value);
+                  onUpdate();
+                }
+              };
+
+              const submitBtn = el(
+                container,
+                "button",
+                {
+                  type: "button",
+                  class: "btn btn-sm btn-primary",
+                  disabled: isSubmitDisabled(),
+                },
+                submitLabel,
+              );
+              submitBtn.onclick = () => onSubmit();
+
+              el(
+                container,
+                "button",
+                { type: "button", class: "btn btn-sm btn-ghost" },
+                cancelLabel,
+              ).onclick = () => onCancel();
+            };
+
             if (sec.kind === "matrix") {
               const toggleChordBtn = el(
                 secActions,
@@ -5286,119 +5533,58 @@
               let chosenMods = [];
 
               const renderChordAdder = () => {
-                chordAdderEl.replaceChildren();
-                el(chordAdderEl, "span", { class: "table-toolbar-label" }, "同時打鍵キー:");
-                const tagsWrap = el(chordAdderEl, "div", {
-                  class: "chord-adder-tags",
-                });
-                if (chosenMods.length === 0) {
-                  el(
-                    tagsWrap,
-                    "span",
-                    { class: "setting-hint", style: { marginTop: "0" } },
-                    "（未選択）",
-                  );
-                } else {
-                  chosenMods.forEach((mod, idx) => {
-                    const tag = el(tagsWrap, "span", {
-                      class: "chord-adder-tag",
-                    });
-                    el(tag, "span", {}, `<${mod}>`);
-                    const rm = el(
-                      tag,
-                      "button",
-                      { type: "button", "aria-label": `${mod} を外す` },
-                      "×",
-                    );
-                    rm.onclick = () => {
-                      chosenMods.splice(idx, 1);
-                      renderChordAdder();
-                    };
-                  });
-                }
-
-                const keySel = el(chordAdderEl, "select", {
-                  class: "select",
-                  "aria-label": "同時打鍵に追加するキー",
-                });
-                keySel.add(new Option("キーを選択…", ""));
-                for (const name of guide.keyNames) {
-                  if (chosenMods.includes(name)) continue;
-                  const label =
-                    name.length === 1 && name >= "a" && name <= "z"
-                      ? `${name.toUpperCase()} (<${name}>)`
-                      : `<${name}>`;
-                  keySel.add(new Option(label, name));
-                }
-                keySel.onchange = () => {
-                  if (keySel.value && !chosenMods.includes(keySel.value)) {
-                    chosenMods.push(keySel.value);
-                    renderChordAdder();
-                  }
-                };
-
-                const createBtn = el(
-                  chordAdderEl,
-                  "button",
-                  {
-                    type: "button",
-                    class: "btn btn-sm btn-primary",
-                    disabled: chosenMods.length === 0,
+                renderChordKeyBar(chordAdderEl, chosenMods, {
+                  submitLabel: "面を追加",
+                  cancelLabel: "閉じる",
+                  isSubmitDisabled: () => chosenMods.length === 0,
+                  onUpdate: renderChordAdder,
+                  onCancel: () => {
+                    chordAdderEl.hidden = true;
                   },
-                  "面を追加",
-                );
-                createBtn.onclick = () => {
-                  if (!chosenMods.length) return;
-                  const exists = sec.planes.some(
-                    (p) =>
-                      p.modifiers.length === chosenMods.length &&
-                      p.modifiers.every((m, i) => m === chosenMods[i]),
-                  );
-                  if (exists) {
+                  onSubmit: () => {
+                    if (!chosenMods.length) return;
+                    const dup = findDuplicateChordPlane(sec, chosenMods);
+                    if (dup) {
+                      const errMsg = formatDuplicatePlaneMessage(
+                        sec.name,
+                        chosenMods,
+                        dup,
+                        "追加",
+                      );
+                      alert(errMsg);
+                      message(errMsg, "error");
+                      return;
+                    }
+                    const prevPlane = sec.planes[sec.planes.length - 1];
+                    if (prevPlane && prevPlane.trailingBlanks.length === 0) {
+                      prevPlane.trailingBlanks.push("");
+                    }
+                    const newPlaneIndex = sec.planes.length;
+                    const newPlaneId = `${sec.id}-plane-${newPlaneIndex}`;
+                    const tagText = formatPlaneLabel(chosenMods);
+                    sec.planes.push({
+                      id: newPlaneId,
+                      modifiers: chosenMods.slice(),
+                      rawTagLine: tagText,
+                      lineIndex: -1,
+                      rows: makeEmptyMatrixRows(guide),
+                      trailingBlanks: [],
+                    });
+                    commitModel();
+                    selectedCellKey = {
+                      secIndex,
+                      planeIndex: newPlaneIndex,
+                      row: 0,
+                      col: 0,
+                    };
+                    pendingJumpTarget = newPlaneId;
+                    renderEditorAll();
                     message(
-                      `${formatPlaneLabel(chosenMods)} はこのセクションにすでに存在します`,
-                      "error",
+                      `[${sec.name}] に同時打鍵面 ${tagText} を追加しました`,
+                      "dirty",
                     );
-                    return;
-                  }
-                  const prevPlane = sec.planes[sec.planes.length - 1];
-                  if (prevPlane && prevPlane.trailingBlanks.length === 0) {
-                    prevPlane.trailingBlanks.push("");
-                  }
-                  const newPlaneIndex = sec.planes.length;
-                  const newPlaneId = `${sec.id}-plane-${newPlaneIndex}`;
-                  const tagText = formatPlaneLabel(chosenMods);
-                  sec.planes.push({
-                    id: newPlaneId,
-                    modifiers: chosenMods.slice(),
-                    rawTagLine: tagText,
-                    lineIndex: -1,
-                    rows: makeEmptyMatrixRows(guide),
-                    trailingBlanks: [],
-                  });
-                  commitModel();
-                  selectedCellKey = {
-                    secIndex,
-                    planeIndex: newPlaneIndex,
-                    row: 0,
-                    col: 0,
-                  };
-                  pendingJumpTarget = newPlaneId;
-                  renderEditorAll();
-                  message(
-                    `[${sec.name}] に同時打鍵面 ${tagText} を追加しました`,
-                    "dirty",
-                  );
-                };
-
-                el(
-                  chordAdderEl,
-                  "button",
-                  { type: "button", class: "btn btn-sm btn-ghost" },
-                  "閉じる",
-                ).onclick = () => {
-                  chordAdderEl.hidden = true;
-                };
+                  },
+                });
               };
 
               toggleChordBtn.onclick = () => {
@@ -5558,8 +5744,93 @@
                 );
                 planeCountBadgeMap.set(`${secIndex}:${planeIndex}`, countBadge);
 
+                let chordEditorEl = null;
                 if (planeIndex > 0) {
                   const pActions = el(pHead, "div", { class: "ksec-head-actions" });
+                  const editKeysBtn = el(
+                    pActions,
+                    "button",
+                    {
+                      type: "button",
+                      class: "btn btn-sm btn-subtle",
+                      style: { padding: "3px 8px" },
+                      "aria-expanded": "false",
+                    },
+                    "キーを変更",
+                  );
+
+                  chordEditorEl = el(planeBox, "div", {
+                    class: "chord-adder kplane-chord-editor",
+                    hidden: true,
+                  });
+                  let editedMods = [];
+
+                  const closeChordEditor = () => {
+                    chordEditorEl.hidden = true;
+                    editKeysBtn.setAttribute("aria-expanded", "false");
+                  };
+
+                  const renderPlaneChordEditor = () => {
+                    renderChordKeyBar(chordEditorEl, editedMods, {
+                      submitLabel: "変更を適用",
+                      cancelLabel: "キャンセル",
+                      isSubmitDisabled: () =>
+                        editedMods.length === 0 ||
+                        (sameExactModifiers(editedMods, plane.modifiers) &&
+                          !plane.tagError),
+                      onUpdate: renderPlaneChordEditor,
+                      onCancel: closeChordEditor,
+                      onSubmit: () => {
+                        if (!editedMods.length) return;
+                        const dup = findDuplicateChordPlane(
+                          sec,
+                          editedMods,
+                          plane,
+                        );
+                        if (dup) {
+                          const errMsg = formatDuplicatePlaneMessage(
+                            sec.name,
+                            editedMods,
+                            dup,
+                            "変更",
+                          );
+                          alert(errMsg);
+                          message(errMsg, "error");
+                          return;
+                        }
+                        const prevLabel =
+                          plane.modifiers.length > 0
+                            ? formatPlaneLabel(plane.modifiers)
+                            : (plane.rawTagLine || "").trim();
+                        const nextLabel = formatPlaneLabel(editedMods);
+                        plane.modifiers = editedMods.slice();
+                        plane.rawTagLine = nextLabel;
+                        plane.tagError = null;
+                        if (visualScrollEl) {
+                          tableScrollTop = visualScrollEl.scrollTop;
+                        }
+                        commitModel();
+                        renderEditorAll();
+                        message(
+                          `[${sec.name}] の同時打鍵面を ${prevLabel} から ${nextLabel} に変更しました`,
+                          "dirty",
+                        );
+                      },
+                    });
+                  };
+
+                  editKeysBtn.onclick = () => {
+                    chordEditorEl.hidden = !chordEditorEl.hidden;
+                    editKeysBtn.setAttribute(
+                      "aria-expanded",
+                      String(!chordEditorEl.hidden),
+                    );
+                    if (!chordEditorEl.hidden) {
+                      editedMods = plane.modifiers.slice();
+                      renderPlaneChordEditor();
+                    }
+                  };
+
                   el(
                     pActions,
                     "button",
@@ -6919,22 +7190,20 @@
         const update = (values) =>
           setGroup(prefix, thumbValues(slot, { ...draft, ...values }));
 
-        if (custom) {
-          selectField(
-            body,
-            "親指キー",
-            thumbKeyOptions,
-            draft.key,
-            (key) => update({ key }),
-          );
-        }
+        selectField(
+          body,
+          "親指キー",
+          thumbKeyOptions,
+          draft.key,
+          (key) => update({ key }),
+        ).select.disabled = !custom;
 
-        if (draft.key !== "none") {
+        if (!custom || draft.key !== "none") {
           const { select } = selectField(
             body,
             "親指シフトの動作",
-            thumbModes,
-            draft.mode,
+            draft.key === "none" ? { "": "適用なし" } : thumbModes,
+            draft.key === "none" ? "" : draft.mode,
             (mode) =>
               update(mode === "prefix" ? { mode, tap: "none", repeat: "false" } : { mode }),
             {
@@ -6944,14 +7213,14 @@
               held: "旧形式の保持設定です。親指キーを押している間、シフトがかかります。",
             }[draft.mode],
           );
-          if (draft.mode === "held") {
+          if (draft.key !== "none" && draft.mode === "held") {
             const legacy = new Option("保持（旧形式）", "held", true, true);
             legacy.disabled = true;
             legacy.hidden = true;
             select.add(legacy);
           }
           select.disabled = !custom;
-          if (custom && draft.mode !== "prefix") {
+          if (!custom || draft.mode !== "prefix") {
             selectField(
               body,
               "単打の出力",
@@ -6962,15 +7231,15 @@
                   tap,
                   repeat: tap === "none" ? "false" : draft.repeat,
                 }),
-            );
-            if (draft.tap !== "none") {
+            ).select.disabled = !custom;
+            if (!custom || draft.tap !== "none") {
               selectField(
                 body,
                 "単打の反復",
                 { false: "無効", true: "有効" },
                 draft.repeat,
                 (repeat) => update({ repeat }),
-              );
+              ).select.disabled = !custom;
             }
           }
         }
@@ -8526,6 +8795,7 @@
       const previousManagement = main.querySelector(".layout-management");
       if (previousManagement) layoutManagementOpen = previousManagement.open;
       tabs.forEach((t) => t.classList.toggle("active", t.dataset.page === page));
+      updateNavHighlight(navHighlightReady);
       main.replaceChildren();
 
       const id = get("active-layout");
@@ -8556,6 +8826,26 @@
         } else check();
       };
     });
+
+    updateNavHighlight(false);
+    window.addEventListener("resize", () => updateNavHighlight(false));
+    if (typeof ResizeObserver === "function" && navGroups) {
+      let lastNavSize = null;
+      new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (!rect) return;
+        if (
+          lastNavSize &&
+          Math.abs(lastNavSize.width - rect.width) < 0.5 &&
+          Math.abs(lastNavSize.height - rect.height) < 0.5
+        ) {
+          return;
+        }
+        lastNavSize = { width: rect.width, height: rect.height };
+        updateNavHighlight(false);
+      }).observe(navGroups);
+    }
+    document.fonts?.ready?.then(() => updateNavHighlight(false));
 
     $("#power-card").onclick = () => {
       if (residentEnabled !== null) {

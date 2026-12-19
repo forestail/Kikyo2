@@ -165,8 +165,17 @@ fn scan_code(code: &str) -> Option<(u16, bool)> {
 #[cfg(windows)]
 fn native_key(code: &str) -> Option<u16> {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_F12,
+        MAPVK_VSC_TO_VK_EX, MapVirtualKeyW, VK_CAPITAL, VK_F12, VK_NUMLOCK, VK_PAUSE, VK_SCROLL,
+        VK_SNAPSHOT,
     };
+    match code {
+        "Pause" => return Some(VK_PAUSE),
+        "ScrollLock" => return Some(VK_SCROLL),
+        "CapsLock" => return Some(VK_CAPITAL),
+        "NumLock" => return Some(VK_NUMLOCK),
+        "PrintScreen" => return Some(VK_SNAPSHOT),
+        _ => (),
+    }
     let (scan, extended) = scan_code(code)?;
     let scan = u32::from(scan) | if extended { 0xe000 } else { 0 };
     let key = unsafe { MapVirtualKeyW(scan, MAPVK_VSC_TO_VK_EX) } as u16;
@@ -206,6 +215,37 @@ pub(crate) fn migrate(binding: &serde_json::Value) -> Result<Option<String>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn special_keys_can_toggle_conversion_without_modifiers() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            VK_CAPITAL, VK_NUMLOCK, VK_PAUSE, VK_SCROLL, VK_SNAPSHOT,
+        };
+
+        for (name, key) in [
+            ("Pause", VK_PAUSE),
+            ("ScrollLock", VK_SCROLL),
+            ("CapsLock", VK_CAPITAL),
+            ("NumLock", VK_NUMLOCK),
+            ("PrintScreen", VK_SNAPSHOT),
+        ] {
+            let mut shortcuts = Shortcuts::default();
+            shortcuts.parse("shortcut-toggle", name).unwrap();
+            shortcuts.validate().unwrap();
+            assert_eq!(
+                shortcuts.bindings().next(),
+                Some((
+                    Action::Toggle,
+                    &Shortcut {
+                        modifiers: Modifiers::default(),
+                        key,
+                    },
+                )),
+                "{name}"
+            );
+        }
+    }
 
     #[test]
     fn legacy_next_and_modifier_aliases_are_checked_for_duplicates() {

@@ -14,7 +14,7 @@ use std::path::Path;
 use crate::{Definition, Key, Layout};
 
 pub use maps::{new_ax, new_jis_106, new_us_101};
-pub use profile::{ProfileOptions, ThumbMode, ThumbOption, ThumbTap};
+pub use profile::{PROFILE_SECTION, ProfileOptions, ThumbMode, ThumbOption, ThumbTap};
 
 /// Legacy matrix position, zero based.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -432,6 +432,8 @@ impl Document {
     fn parse(bytes: &[u8], map: &KeyboardMap, kky: bool) -> Result<Self, ReadError> {
         let content = decode(bytes)?;
         let mut doc = Self::default();
+        let mut seen_profile = false;
+        let mut in_profile = false;
         let mut directives = profile::Directives::default();
         let mut section = None;
         let mut row = 0;
@@ -446,18 +448,26 @@ impl Document {
             if line.is_empty() {
                 continue;
             }
-            if kky && let Some(rest) = line.strip_prefix(profile::PREFIX) {
-                directives.push(rest, at)?;
-                continue;
-            }
             if let Some(comment) = line.strip_prefix(';') {
                 let name = comment.trim_start_matches(';').trim();
-                if doc.name.is_none() && !name.is_empty() {
+                if !in_profile
+                    && doc.name.is_none()
+                    && !name.is_empty()
+                    && !(kky && name.starts_with("@kikyo2"))
+                {
                     doc.name = Some(name.to_owned());
                 }
                 continue;
             }
             if let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                in_profile = kky && line == PROFILE_SECTION;
+                if in_profile {
+                    if seen_profile {
+                        return Err(error(line_no, column, "duplicate section"));
+                    }
+                    seen_profile = true;
+                    continue;
+                }
                 if name.trim().is_empty() {
                     return Err(error(line_no, column, "empty section name"));
                 }
@@ -475,6 +485,10 @@ impl Document {
                 continue;
             }
 
+            if in_profile {
+                directives.push(line, at)?;
+                continue;
+            }
             let Some(current) = section.map(|id| &mut doc.sections[id]) else {
                 // Some files store legacy metadata before the first section.
                 doc.metadata.push(line.to_owned());

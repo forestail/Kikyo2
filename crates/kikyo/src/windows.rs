@@ -28,6 +28,7 @@ const IMC_GETOPENSTATUS: usize = 5;
 const IMC_SETOPENSTATUS: usize = 6;
 const IMC_GETCONVERSIONMODE: usize = 1;
 const JAPANESE: u16 = 0x0411;
+const PHYSICAL_SHIFTS: [Key; 2] = [physical_key(0x2a, false), physical_key(0x36, false)];
 const MODIFIERS: [(u16, Key); 6] = [
     (VK_LCONTROL, physical_key(0x1d, false)),
     (VK_RCONTROL, physical_key(0x1d, true)),
@@ -270,6 +271,7 @@ struct Runtime {
     captured_modifiers: BTreeSet<Key>,
     deferred: BTreeMap<Key, DeferredKey>,
     native_editing: BTreeSet<Key>,
+    native_shift_letters: BTreeSet<Key>,
     out: Vec<Output>,
     batches_in_flight: usize,
 }
@@ -296,6 +298,7 @@ impl Runtime {
             pressed: BTreeSet::new(),
             deferred: BTreeMap::new(),
             native_editing: BTreeSet::new(),
+            native_shift_letters: BTreeSet::new(),
             out: Vec::new(),
             batches_in_flight: 0,
         }
@@ -329,6 +332,11 @@ impl Runtime {
             // The selected definition determines the output style.
             && (self.settings.ime == LiveIme::Always || mode != Mode::Off);
         if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
+            let restore_shift = self.focus == focus
+                && self.mode == Mode::Off
+                && mode != Mode::Off
+                && !self.context.enabled
+                && enabled;
             let cause = if self.focus != focus {
                 "focus_changed"
             } else if !self.has_layout {
@@ -355,6 +363,19 @@ impl Runtime {
             };
             self.typing
                 .adapter(self.now(), self.context, cause, discarded, 0);
+            if restore_shift {
+                for key in PHYSICAL_SHIFTS {
+                    if self.pressed.contains(&key)
+                        && self.typing.is_pinky_shift(key)
+                        && !self.captured_modifiers.contains(&key)
+                    {
+                        // Retire any capture from before the IME became inactive.
+                        // Only the recognizer sees these transitions.
+                        self.step(Input::Up(key));
+                        self.step(Input::Down(key));
+                    }
+                }
+            }
         }
     }
 
@@ -477,9 +498,39 @@ impl Runtime {
             }
             return true;
         }
+        let output_pending = !self.out.is_empty() || self.batches_in_flight != 0;
+        let can_pass_shift_letter = !up
+            && !shortcut
+            && !output_pending
+            && (matches!(input, Input::Down(_)) || self.native_shift_letters.contains(&key))
+            && (u16::from(b'A')..=u16::from(b'Z')).contains(&vk)
+            && self.pressed.iter().any(|&shift| {
+                PHYSICAL_SHIFTS.contains(&shift)
+                    && self.typing.is_pinky_shift(shift)
+                    && !self.captured_modifiers.contains(&shift)
+            })
+            && !self.typing.has_pending_presses();
         let intercepted = self.step(input);
         if up && self.captured_modifiers.remove(&key) {
             return true;
+        }
+        if up && self.native_shift_letters.remove(&key) {
+            return false;
+        }
+        // Keep an unchanged shifted letter visible to other keyboard hooks.
+        // Reuse the physical Shift state only when there is no older output
+        // to deliver and the active Windows keymap agrees with the table.
+        if can_pass_shift_letter
+            && intercepted
+            && matches!(self.out.as_slice(), [Output::Sequence(strokes)]
+                if matches!(strokes.as_slice(), [stroke]
+                    if stroke.mods == Modifiers::default()
+                        && stroke.key == KeySpec::Char(char::from(vk as u8))))
+            && shifted_letter_matches(vk, self.focus.hkl)
+        {
+            self.out.clear();
+            self.native_shift_letters.insert(key);
+            return false;
         }
         // Keep the physical Shift visible for undefined cells and OS shortcuts.
         if self.typing.is_pinky_shift(key) {
@@ -506,6 +557,13 @@ impl Runtime {
         let always_defer = matches!(vk, VK_SPACE | VK_TAB);
         if !up && (native_editing || always_defer) {
             self.step(Input::Boundary);
+        }
+        if vk == VK_SPACE && self.typing.has_pinky_shift() && !output_pending && self.out.is_empty()
+        {
+            if matches!(input, Input::Down(_)) {
+                self.native_editing.insert(key);
+            }
+            return false;
         }
         if matches!(input, Input::Down(_))
             && (self.context.enabled && always_defer
@@ -539,6 +597,13 @@ impl Runtime {
                 && unsafe { GetAsyncKeyState(i32::from(vk)) < 0 }
         })
     }
+}
+
+fn shifted_letter_matches(vk: u16, hkl: usize) -> bool {
+    let mapped = unsafe { VkKeyScanExW(vk, hkl as HKL) };
+    // An IME handle may not resolve through VkKeyScanExW. A Japanese IME
+    // can still consume the original Shift + Latin virtual-key pair.
+    mapped == (0x100 | vk) as i16 || (mapped == -1 && hkl as u16 == JAPANESE)
 }
 
 unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -740,19 +805,23 @@ fn record_delivery(status: &'static str, requested: usize, accepted: usize) {
     });
 }
 
-fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::Result<()> {
-    let mut batch = Vec::new();
-    for item in output {
+fn send_output(
+    target: Focus,
+    output: &mut Vec<Output>,
+    batch: &mut Vec<INPUT>,
+    explicit_shift: bool,
+) -> io::Result<()> {
+    for item in output.drain(..) {
         match item {
-            Output::Tap { vk, scan, extended } => append_key(&mut batch, vk, scan, extended),
+            Output::Tap { vk, scan, extended } => append_key(batch, vk, scan, extended),
             Output::Sequence(strokes) => {
                 for stroke in strokes {
                     match stroke.key {
                         KeySpec::Scancode(scan, ext) => {
-                            append_modified(&mut batch, stroke.mods, 0, scan, ext, explicit_shift)
+                            append_modified(batch, stroke.mods, 0, scan, ext, explicit_shift)
                         }
                         KeySpec::VirtualKey(vk) => {
-                            append_modified(&mut batch, stroke.mods, vk, 0, false, explicit_shift)
+                            append_modified(batch, stroke.mods, vk, 0, false, explicit_shift)
                         }
                         KeySpec::Char(c) => {
                             let value =
@@ -760,14 +829,14 @@ fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::
                                     VkKeyScanExW(unit, target.hkl as HKL)
                                 });
                             if value == -1 {
-                                append_text(&mut batch, c.encode_utf8(&mut [0; 4]));
+                                append_text(batch, c.encode_utf8(&mut [0; 4]));
                             } else {
                                 let mut mods = stroke.mods;
                                 mods.shift |= value & 0x100 != 0;
                                 mods.ctrl |= value & 0x200 != 0;
                                 mods.alt |= value & 0x400 != 0;
                                 append_modified(
-                                    &mut batch,
+                                    batch,
                                     mods,
                                     value as u16 & 0xff,
                                     0,
@@ -776,9 +845,9 @@ fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::
                                 );
                             }
                         }
-                        KeySpec::DirectString(text) => append_text(&mut batch, &text),
+                        KeySpec::DirectString(text) => append_text(batch, &text),
                         KeySpec::ImeOn | KeySpec::ImeOff => {
-                            send_batch(target, &mut batch)?;
+                            send_batch(target, batch)?;
                             if target == Focus::current() {
                                 let open = isize::from(stroke.key == KeySpec::ImeOn);
                                 let sent =
@@ -794,7 +863,7 @@ fn send_output(target: Focus, output: Vec<Output>, explicit_shift: bool) -> io::
             }
         }
     }
-    send_batch(target, &mut batch)
+    send_batch(target, batch)
 }
 
 unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
@@ -1019,6 +1088,8 @@ fn event_loop(
     shortcuts: &[crate::shortcuts::Action],
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut message = unsafe { mem::zeroed::<MSG>() };
+    let mut output = Vec::new();
+    let mut batch = Vec::new();
     loop {
         while unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             if matches!(message.message, WM_QUIT | WM_STOP) {
@@ -1066,7 +1137,7 @@ fn event_loop(
             }
         }
         let pending = updates.and_then(Updates::latest).and_then(Result::ok);
-        let (focus, output, wait, explicit_shift) = STATE.with(|slot| {
+        let (focus, wait, explicit_shift) = STATE.with(|slot| {
             let mut slot = slot.borrow_mut();
             let state = slot.as_mut().unwrap();
             if let Some(update) = pending {
@@ -1085,14 +1156,12 @@ fn event_loop(
                     .div_ceil(1000)
                     .min(u64::from(u32::MAX - 1)) as u32
             });
-            (
-                state.focus,
-                mem::take(&mut state.out),
-                wait,
-                state.typing.has_pinky_shift(),
-            )
+            if !state.out.is_empty() {
+                mem::swap(&mut output, &mut state.out);
+            }
+            (state.focus, wait, state.typing.has_pinky_shift())
         });
-        if let Err(error) = send_output(focus, output, explicit_shift) {
+        if let Err(error) = send_output(focus, &mut output, &mut batch, explicit_shift) {
             // Stop intercepting if the output path no longer works.
             return Err(error.into());
         }
@@ -1172,6 +1241,130 @@ mod tests {
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
+    }
+
+    fn shingeta_fixed_runtime() -> Runtime {
+        let settings = Settings::parse(concat!(
+            "active-layout=test\n[layout.test]\nprofile=shingeta\n",
+            "override.character.continuous=false\n",
+            "override.timing.mode=fixed\n",
+            "override.timing.max_skew_ms=45\n",
+            "override.timing.min_overlap_ms=12\n",
+        ))
+        .unwrap();
+        test_runtime(settings)
+    }
+
+    #[test]
+    fn shingeta_shift_letters_and_space_reach_other_hooks_as_physical_keys() {
+        let focus = Focus {
+            control: 2,
+            hkl: 0xe001_0411,
+            ..Focus::default()
+        };
+        let mut state = shingeta_fixed_runtime();
+        state.apply_context(
+            focus,
+            ForegroundSample {
+                focus,
+                mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
+                allowed: true,
+                method: LiveIme::Auto,
+            },
+            false,
+        );
+        assert!(state.context.enabled);
+        for (vk, scan) in [(VK_LSHIFT, 0x2a), (VK_RSHIFT, 0x36)] {
+            let keys = [
+                (vk, scan, false),
+                (b'J'.into(), 0x24, false),
+                (b'J'.into(), 0x24, true),
+                (b'A'.into(), 0x1e, false),
+                (b'A'.into(), 0x1e, true),
+                (b'P'.into(), 0x19, false),
+                (b'P'.into(), 0x19, true),
+                (b'A'.into(), 0x1e, false),
+                (b'A'.into(), 0x1e, true),
+                (b'N'.into(), 0x31, false),
+                (b'N'.into(), 0x31, true),
+                (vk, scan, true),
+                (VK_SPACE, 0x39, false),
+                (VK_SPACE, 0x39, true),
+                (vk, scan, false),
+                (b'A'.into(), 0x1e, false),
+                (b'A'.into(), 0x1e, true),
+                (b'I'.into(), 0x17, false),
+                (b'I'.into(), 0x17, true),
+                (vk, scan, true),
+            ];
+            for (key, scan, up) in keys {
+                assert!(
+                    !state.route_key(key, scan, false, up, false, false),
+                    "{key:#x} up={up}"
+                );
+                assert!(state.out.is_empty());
+            }
+        }
+        assert!(state.pressed.is_empty());
+        assert!(state.native_shift_letters.is_empty());
+        assert!(state.native_editing.is_empty());
+    }
+
+    #[test]
+    fn shingeta_restores_shift_held_when_ime_becomes_active() {
+        let focus = Focus {
+            control: 2,
+            hkl: 0xe001_0411,
+            ..Focus::default()
+        };
+        let mut state = shingeta_fixed_runtime();
+        let mut sample = ForegroundSample {
+            focus,
+            mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
+            allowed: true,
+            method: LiveIme::Auto,
+        };
+        let pass = |state: &mut Runtime, vk, scan, up| {
+            assert!(
+                !state.route_key(vk, scan, false, up, false, false),
+                "{vk:#x} up={up}"
+            );
+            assert!(
+                state.out.is_empty(),
+                "unexpected output for {vk:#x} up={up}"
+            );
+        };
+
+        // The failing JAPAN AI attempt from the diagnostic, through A.
+        state.apply_context(focus, sample, false);
+        pass(&mut state, VK_LSHIFT, 0x2a, false);
+        pass(&mut state, b'J'.into(), 0x24, false);
+        sample.mode = Mode::Off;
+        state.apply_context(focus, sample, false);
+        for (vk, scan, up) in [
+            (b'A'.into(), 0x1e, false),
+            (b'J'.into(), 0x24, true),
+            (b'A'.into(), 0x1e, true),
+            (b'P'.into(), 0x19, false),
+            (b'A'.into(), 0x1e, false),
+            (b'P'.into(), 0x19, true),
+            (b'A'.into(), 0x1e, true),
+            (b'N'.into(), 0x31, false),
+            (b'N'.into(), 0x31, true),
+            (VK_LSHIFT, 0x2a, true),
+            (VK_SPACE, 0x39, false),
+            (VK_SPACE, 0x39, true),
+            (VK_LSHIFT, 0x2a, false),
+        ] {
+            pass(&mut state, vk, scan, up);
+        }
+        sample.mode = mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN);
+        state.apply_context(focus, sample, false);
+        pass(&mut state, b'A'.into(), 0x1e, false);
+        pass(&mut state, b'A'.into(), 0x1e, true);
+        pass(&mut state, VK_LSHIFT, 0x2a, true);
+        assert!(state.pressed.is_empty());
+        assert!(state.native_shift_letters.is_empty());
     }
 
     #[test]
@@ -1452,7 +1645,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_applies_external_kky_prefix_once() {
         check_native_layout(
-            "[ローマ字シフト無し]\na,c\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=prefix",
+            "[ローマ字シフト無し]\na,c\n[ローマ字左親指シフト]\nb\n[桔梗設定]\nthumb.left.key=space\nthumb.left.mode=prefix",
             "cba",
             &[
                 (35, &[(0x39, false), (0x39, true)]),
@@ -1467,7 +1660,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_recognizes_external_kky_timed_thumb_and_late_tap() {
         check_native_layout(
-            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=native",
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n[桔梗設定]\ntiming.mode=fixed\ntiming.max_skew_ms=25\ntiming.min_overlap_ms=5\nthumb.left.key=space\nthumb.left.mode=chord\nthumb.left.tap=native",
             "bba ",
             &[
                 (40, &[(0x39, false), (0x02, false)]),
@@ -1485,7 +1678,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_reuses_a_continuous_thumb_after_a_letter_first_chord() {
         check_native_layout(
-            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=continuous\n;@kikyo2 thumb.left.tap=native",
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n[桔梗設定]\ntiming.mode=overlap\ntiming.overlap_min_percent=50\nthumb.left.key=space\nthumb.left.mode=continuous\nthumb.left.tap=native",
             "bba",
             &[
                 (40, &[(0x02, false), (0x39, false)]),
@@ -1501,7 +1694,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_uses_left_alt_as_an_extended_thumb() {
         check_native_layout(
-            "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n;@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=space",
+            "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n[桔梗設定]\nthumb.ext1.key=extended1\nthumb.ext1.mode=held\nthumb.ext1.tap=space",
             "ba ",
             &[
                 (40, &[(0x38, false)]),
@@ -1516,7 +1709,7 @@ mod tests {
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_repeats_the_timed_thumb_without_an_extra_tap() {
         check_native_layout(
-            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=chord\n;@kikyo2 thumb.left.tap=space\n;@kikyo2 thumb.left.repeat=true\n;@kikyo2 character.repeat_assigned=false",
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n[桔梗設定]\nthumb.left.key=space\nthumb.left.mode=chord\nthumb.left.tap=space\nthumb.left.repeat=true\ncharacter.repeat_assigned=false",
             "  a",
             &[
                 (60, &[(0x39, false)]),

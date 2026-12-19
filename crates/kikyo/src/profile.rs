@@ -1180,8 +1180,8 @@ mod tests {
     use kikyo_core::{Context, Engine, Input};
 
     const CELLS: &str = "[ローマ字シフト無し]\na,b,c\n<1>\n,x,y\n";
-    const A: &str = ";@kikyo2 version=1\n;@kikyo2 timing.mode=fixed\n;@kikyo2 timing.max_skew_ms=25\n;@kikyo2 timing.min_overlap_ms=5\n;@kikyo2 character.continuous=true\n";
-    const B: &str = ";@kikyo2 version=1\n;@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=90\n";
+    const A: &str = "[桔梗設定]\ntiming.mode=fixed\ntiming.max_skew_ms=25\ntiming.min_overlap_ms=5\ncharacter.continuous=true\n";
+    const B: &str = "[桔梗設定]\ntiming.mode=overlap\ntiming.overlap_min_percent=90\n";
     const ACTIVE: Context = Context {
         enabled: true,
         generation: 0,
@@ -1259,16 +1259,15 @@ mod tests {
     #[test]
     fn invalid_profile_has_location_and_cannot_replace_active_layout() {
         for (directives, expected_line) in [
-            (";@kikyo2 character.continuous=true", 5),
-            (";@kikyo2 version=2", 5),
-            (";@kikyo2 version=1\n;@kikyo2 thumb.left.key=space", 6),
-            (";@kikyo2 version=1\n;@kikyo2 timing.mode=fixed", 6),
+            ("[桔梗設定]\nunknown=2", 6),
+            ("[桔梗設定]\nthumb.left.key=space", 6),
+            ("[桔梗設定]\ntiming.mode=fixed", 6),
             (
-                ";@kikyo2 version=1\n;@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=101",
+                "[桔梗設定]\ntiming.mode=lead\ntiming.lead_max_percent=101",
                 7,
             ),
             (
-                ";@kikyo2 version=1\n;@kikyo2 character.continuous=true\n;@kikyo2 character.continuous=false",
+                "[桔梗設定]\ncharacter.continuous=true\ncharacter.continuous=false",
                 7,
             ),
         ] {
@@ -1282,7 +1281,7 @@ mod tests {
         let one = new_jis_106().key_named("1").unwrap();
         assert!(engine.step(0, ACTIVE, Input::Down(one)).unwrap().intercept);
         assert!(
-            snapshot("broken.kky", ";@kikyo2 version=9")
+            snapshot("broken.kky", "[桔梗設定]\nunknown=9")
                 .compile()
                 .is_err()
         );
@@ -1388,7 +1387,7 @@ mod tests {
                 minimum_percent: 90
             }
         );
-        std::fs::write(&second, ";@kikyo2 version=2").unwrap();
+        std::fs::write(&second, "[桔梗設定]\nunknown=2").unwrap();
         assert!(matches!(next(), Err(error) if error.contains("second.kky")));
         updates.request_reload();
         assert!(matches!(next(), Err(error) if error.contains("second.kky")));
@@ -1414,13 +1413,13 @@ mod tests {
 
         let ordered = concat!(
             "\u{feff}# keep comment\r\n  active-layout = z-first  \r\n",
-            "[layout.z-first]\r\nprofile=shingeta\r\ndisplay-name=普段用 = 新下駄\r\n",
+            "[layout.z-first]\r\nlayout=second.kky\r\ndisplay-name=普段用 = 新下駄\r\n",
             "[layout.a-second]\r\nlayout=second.kky\r\n",
             "override.timing.mode=lead\r\noverride.timing.lead_max_percent=70\r\n",
             "[layout.m-last]\r\nlayout=first.kky",
         );
         std::fs::write(&config, ordered).unwrap();
-        std::fs::write(&first, ";@kikyo2 version=2").unwrap();
+        std::fs::write(&first, "[桔梗設定]\nunknown=2").unwrap();
         assert_eq!(next().unwrap().timing, DEFAULT_TIMING);
 
         updates.request_next();
@@ -1478,9 +1477,9 @@ mod tests {
         let (id, overrides) = selection.registration.unwrap();
         let content = concat!(
             "[ローマ字シフト無し]\na,b,c\n<1>\n,x,y\n[ローマ字左親指シフト]\nz\n",
-            ";@kikyo2 version=1\n;@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=90\n",
-            ";@kikyo2 character.continuous=true\n;@kikyo2 character.repeat_assigned=false\n",
-            ";@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=held\n",
+            "[桔梗設定]\ntiming.mode=overlap\ntiming.overlap_min_percent=90\n",
+            "character.continuous=true\ncharacter.repeat_assigned=false\n",
+            "thumb.left.key=space\nthumb.left.mode=held\n",
         );
         let registered = Snapshot::Registered {
             source: Box::new(Snapshot::File {

@@ -337,7 +337,7 @@ fn utf8_bom_and_shift_jis_decode_to_the_same_cell() {
 #[test]
 fn kky_profile_uses_the_layout_encoding_and_leaves_the_display_name_alone() {
     let map = new_jis_106();
-    let source = ";@kikyo2 version=1\n;@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=45\n; 配列名\n[ローマ字シフト無し]\nの";
+    let source = "[桔梗設定]\n; 設定の説明\ntiming.mode=lead\ntiming.lead_max_percent=45\n[ローマ字シフト無し]\n; 配列名\nの";
     let mut utf8_bom = vec![0xef, 0xbb, 0xbf];
     utf8_bom.extend_from_slice(source.as_bytes());
     let (sjis, _, had_errors) = encoding_rs::SHIFT_JIS.encode(source);
@@ -345,6 +345,7 @@ fn kky_profile_uses_the_layout_encoding_and_leaves_the_display_name_alone() {
     for bytes in [source.as_bytes(), &utf8_bom, &sjis] {
         let doc = Document::from_named_bytes(Path::new("example.KKY"), bytes, &map).unwrap();
         assert_eq!(doc.name.as_deref(), Some("配列名"));
+        assert_eq!(doc.sections.len(), 1);
         assert_eq!(
             doc.profile.timing,
             Some(Timing::Lead {

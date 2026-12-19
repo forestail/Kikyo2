@@ -1,4 +1,5 @@
 use base64::Engine;
+use kikyo_core::legacy::PROFILE_SECTION;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -166,6 +167,7 @@ fn is_kky(path: &Path) -> bool {
 struct DefinitionParts<'a> {
     table: String,
     hidden: Vec<(usize, &'a str)>,
+    profile_comments: Vec<&'a str>,
     options: serde_json::Map<String, Value>,
 }
 
@@ -173,17 +175,32 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
     let mut options = serde_json::Map::new();
     let mut table = String::new();
     let mut hidden = Vec::new();
+    let mut profile_comments = Vec::new();
     let mut section = false;
     let mut visible_lines = 0;
-    for line in definition.split_inclusive('\n') {
+    let mut in_profile = false;
+    let mut lines = definition.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
         let trimmed = line.trim();
-        section |= trimmed.starts_with('[') && trimmed.ends_with(']');
         if kky
-            && let Some((key, value)) = trimmed
-                .strip_prefix(";@kikyo2")
-                .and_then(|line| line.split_once('='))
+            && trimmed.is_empty()
+            && lines
+                .peek()
+                .is_some_and(|next| next.trim() == PROFILE_SECTION)
         {
-            if key.trim() != "version" {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            section = true;
+            in_profile = kky && trimmed == PROFILE_SECTION;
+            if in_profile {
+                continue;
+            }
+        }
+        if in_profile {
+            if trimmed.starts_with(';') {
+                profile_comments.push(line);
+            } else if let Some((key, value)) = trimmed.split_once('=') {
                 options.insert(key.trim().into(), json!(value.trim()));
             }
         } else if section && !trimmed.starts_with(';') {
@@ -196,6 +213,7 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
     DefinitionParts {
         table,
         hidden,
+        profile_comments,
         options,
     }
 }
@@ -270,14 +288,15 @@ fn compose_definition(request: &Value, original: &[u8], kky: bool) -> Result<Str
     let options = request["options"]
         .as_object()
         .ok_or("配列の設定値がありません")?;
-    if table
-        .lines()
-        .any(|line| line.trim_start().starts_with(";@kikyo2"))
-    {
+    if table.lines().any(|line| line.trim() == PROFILE_SECTION) {
         return Err("同時打鍵・シフト・反復の設定は各入力欄で変更してください。".into());
     }
     let original = kikyo_core::legacy::decode(original)?;
-    let DefinitionParts { hidden, .. } = split_definition(&original, kky);
+    let DefinitionParts {
+        hidden,
+        profile_comments,
+        ..
+    } = split_definition(&original, kky);
     let mut hidden = hidden.into_iter().peekable();
     let mut output = String::new();
     let newline = if table.contains("\r\n") { "\r\n" } else { "\n" };
@@ -296,18 +315,33 @@ fn compose_definition(request: &Value, original: &[u8], kky: bool) -> Result<Str
         }
         output.push_str(comment);
     }
-    if !options.is_empty() {
-        if !output.ends_with('\n') {
-            output.push_str(newline);
+    if !options.is_empty() || !profile_comments.is_empty() {
+        if !output.is_empty() {
+            if !output.ends_with('\n') {
+                output.push_str(newline);
+            }
+            if !output
+                .lines()
+                .next_back()
+                .is_some_and(|line| line.trim().is_empty())
+            {
+                output.push_str(newline);
+            }
         }
-        output.push_str(";@kikyo2 version=1");
+        output.push_str(PROFILE_SECTION);
         output.push_str(newline);
+        for comment in profile_comments {
+            output.push_str(comment);
+            if !comment.ends_with('\n') {
+                output.push_str(newline);
+            }
+        }
         for (key, value) in options {
             let value = value.as_str().ok_or("設定値が文字列ではありません")?;
             if key.contains(['=', '\r', '\n']) || value.contains(['\r', '\n']) {
                 return Err("設定名と値は1行で指定してください。".into());
             }
-            output.push_str(&format!(";@kikyo2 {key}={value}{newline}"));
+            output.push_str(&format!("{key}={value}{newline}"));
         }
     }
     Ok(output)
@@ -805,11 +839,16 @@ mod tests {
         assert_eq!(&revised[..2], &[0xff, 0xfe]);
         let read = inspect(&path, settings).unwrap();
         assert_eq!(read["definition"]["table"], request["table"]);
-        assert!(
-            kikyo_core::legacy::decode(&revised)
-                .unwrap()
-                .starts_with(&source.replace("a,b,c", "d,b,c"))
+        let saved = kikyo_core::legacy::decode(&revised).unwrap();
+        assert_eq!(
+            saved,
+            format!(
+                "{}\r\n[桔梗設定]\r\ncharacter.continuous=true\r\n",
+                source.replace("a,b,c", "d,b,c")
+            )
         );
+        assert_eq!(read["definition"]["options"], request["options"]);
+        assert_eq!(compose_definition(&request, &revised, true).unwrap(), saved);
         assert_eq!(read["character"]["continuous"]["source"]["kind"], "layout");
         assert!(write_definition(&path, settings, &request).is_err());
         request["original"] = read["definition"]["original"].clone();

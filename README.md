@@ -55,7 +55,7 @@
       </ul>
     </td>
     <td width="50%" valign="top">
-      <h3>🎛️ 配列別プロファイル（<code>.kky</code> v1 拡張）</h3>
+      <h3>🎛️ 配列別プロファイル（<code>.kky</code>）</h3>
       <ul>
         <li>判定方式・閾値・文字キー連続シフト・リピート・親指シフト設定を <code>.kky</code> ファイルに同梱可能</li>
         <li>配列切替時に配列表と打鍵設定を<strong>入力境界で一括反映</strong>し、読み込み失敗時は現在の配列を保全</li>
@@ -182,7 +182,7 @@
 ### 設定ファイルと CLI リファレンス
 
 <details>
-<summary><strong>📄 設定ファイル（<code>settings.ini</code>）と <code>.kky</code> v1 拡張書式の例を見る</strong></summary>
+<summary><strong>📄 設定ファイル（<code>settings.ini</code>）と <code>.kky</code> の桔梗設定の例を見る</strong></summary>
 
 既定の設定ファイル保存先:
 - **Windows**: `%APPDATA%\Kikyo2\settings.ini`
@@ -212,21 +212,21 @@ override.timing.lead_max_percent=50
 override.character.continuous=false
 ```
 
-#### 配列ファイル側への推奨設定埋め込み（`.kky` v1 拡張）
+#### 配列ファイル側への推奨設定埋め込み（`.kky`）
 
-コメント行に `;@kikyo2` を記述する形式のため、旧 Kikyo でもそのまま読み込めます。
+`[桔梗設定]` セクションに設定を記述します。設定画面から書き込むと、配列表と空行を1行挟んでファイル末尾に保存されます。
 
 ```ini
 ; 薙刀式 v17 横書き
 
-;@kikyo2 version=1
-;@kikyo2 timing.mode=fixed
-;@kikyo2 timing.max_skew_ms=25
-;@kikyo2 timing.min_overlap_ms=5
-;@kikyo2 character.continuous=true
-;@kikyo2 thumb.left.key=space
-;@kikyo2 thumb.left.mode=held
-;@kikyo2 thumb.left.tap=native
+[桔梗設定]
+timing.mode=fixed
+timing.max_skew_ms=25
+timing.min_overlap_ms=5
+character.continuous=true
+thumb.left.key=space
+thumb.left.mode=held
+thumb.left.tap=native
 ```
 
 設定の解決優先順位: **登録別上書き (`override.*`)** ＞ **`.kky` 内の配列別設定** ＞ **旧設定からの引き継ぎ (`legacy-default.*`)** ＞ **アプリ既定値**
@@ -380,7 +380,7 @@ python scripts/package_release.py --installer --iscc "C:\Program Files (x86)\Inn
 | :--- | :--- |
 | [設計書](doc/DESIGN.md) | 設計目標、同時打鍵アルゴリズムの再検討、クロスプラットフォーム構成と UI 選定 |
 | [同時打鍵判定の仕様](doc/CHORD-TIMING.md) | 固定時間・重なり率・先押し比較の数式、境界条件、連続シフトと確定順序 |
-| [`.kky` の配列別設定](doc/KKY-PROFILE.md) | `;@kikyo2` 拡張構文、登録別上書き、親指・拡張仮想キー、IME 切替、優先順位 |
+| [`.kky` の配列別設定](doc/KKY-PROFILE.md) | `[桔梗設定]` の書式、登録別上書き、親指・拡張仮想キー、IME 切替、優先順位 |
 | [旧配列の互換仕様](doc/LAYOUT-COMPATIBILITY.md) | `.kky` / `.yab` / `.bnz` の読込規則、文字コード、物理キーマップ対応 |
 | [OS アダプターと検証](doc/PLATFORM-INPUT.md) | Windows / macOS の起動、IME 検出、除外ルール、管理ショートカット、ログイン時起動、診断レポート再生 |
 | [旧 Kikyo の設定移行](doc/SETTINGS-MIGRATION.md) | `settings.json`・`analytics.json` の移行手順と引き継ぎ項目 |

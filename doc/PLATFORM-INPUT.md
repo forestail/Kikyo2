@@ -28,6 +28,8 @@ Windows は通知領域の桔梗を左クリック、macOS はメニューバー
 
 `cargo build -p kikyo2 --release` で `target/release/kikyo2.exe` を生成する。コンソールから起動し、Ctrl+C で終了する。引数に UTF-8 の設定ファイルを1つ指定できる。IME 監視の既定値は IMM。
 
+Windows の出力処理は、確定出力のキューと `SendInput` 用バッファの容量をイベントループ内で再利用する。キューを交換してから出力を処理することで、送信中もフックから新しい出力を積める。送信順、IME 操作の前でのバッチ確定、送信直前のフォーカス確認は従来どおり。新下駄・薙刀式の固定再生は通過した。対話フック試験はテストウィンドウの前面化またはアクセス制限で完了せず、実機入力の遅延差は未測定。
+
 ```ini
 profile=naginata-horizontal
 ime=imm
@@ -46,6 +48,10 @@ exclude-title=プレビュー
 - 直接文字列は現時点では Unicode 注入。変換中の確定と IME 復元、TSF、フック再接続は実装待ち。除外は設定ファイルから指定でき、対象の登録や管理画面は実装待ち。
 
 ウィンドウのタイトルは監視スレッドで取得する。同じプロセス内のウィンドウへの照会は同期メッセージになるため、終了時も監視スレッドが停止するまでそのメッセージを処理する。 [GetWindowTextW](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-getwindowtextw)
+
+- Windows では、小指 Shift 面で配列の出力が Windows の物理 Shift＋英字と一致し、先行する入力や送信を待っていなければ、元のキーイベントを透過する。未割当の Space も出力順序を保てる場合は透過する。これにより他のキーボードフックが Shift の間の英字や Space を元の打鍵として受け取れる。Shift 単独の押下・離鍵も透過する。
+- 日本語 IME の入力ロケールハンドルで `VkKeyScanExW` がキー対応を返せない場合も、小指面の出力が物理 Shift＋英字の仮想キーと一致する場合は透過する。新下駄・IME オン・固定時間判定の状態を与えた Windows アダプターのテストで、左右それぞれの Shift で `JAPAN AI` の押下・離鍵が透過し、合成出力が残らないことを確認した。Clibor との併用は未確認。
+- 同じ入力欄で IME 判定が無効から有効に戻ると、保持中の物理 Shift を小指面の認識に引き継ぐ。引き継ぎは認識器の内部で行う。Microsoft IME で採取した打鍵診断と同じ順序で、最初の Shift＋J の後に IME 判定を無効にし、Space 後の Shift を押したまま有効に戻すと、A の押下・離鍵が透過し、合成出力が発生しないことを Windows アダプターのテストで確認した。
 
 ### Windows の通知領域
 
@@ -103,6 +109,8 @@ macOS 実機では、先に `ime=always` で TextEdit に新下駄の A+O と En
 「起動・IME」の「管理ショートカット」で、設定表示・一時停止／再開・次の配列への切替を個別に割り当てる。「キーを押して設定」でキーの組み合わせを入力するか、欄へ直接入力する。空欄では無効。保存して常駐を再起動すると適用される。「次の配列へ」のショートカットは設定ファイル順に切り替え、最後の次は先頭に戻る。除外中や変換が停止しているときも使える。
 
 INI ではグローバル部分の `shortcut-settings`、`shortcut-toggle`、`shortcut-next` に指定する。例は `shortcut-settings=Ctrl+Alt+K`。修飾キーは Ctrl／Control、Alt／Option、Shift、Win／Command／Meta。最後に文字・数字・Fキー・矢印キーなどのキーを指定する。文字を `KeyK` のように指定することもできる。同じ組み合わせの重複は保存できない。従来の `shortcut-next=true` は Ctrl+Alt+F11（macOS は Control+Option+F11）として扱う。
+
+Windows の管理ショートカットでは `Pause`、`ScrollLock`、`CapsLock`、`NumLock`、`PrintScreen` も指定できる。たとえば `shortcut-toggle=ScrollLock` を指定すると、Scroll Lock キー単独で変換を一時停止・再開できる。
 
 Windows では OS へ登録するため、F12 や他アプリ・OS が予約した組み合わせは利用できない。登録できなかった操作名は常駐の標準エラーに表示する。macOS では Event Tap で捕捉する。両 OS とも長押しによる連続実行を抑止する。
 

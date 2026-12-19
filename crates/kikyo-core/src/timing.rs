@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::{CandidateRejection, Press, PressId, State, Time};
+use crate::{CandidateRejection, Definition, Press, PressId, State, Time};
 
 /// Ratio thresholds are integer percentages. Fixed timing uses microseconds.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -17,15 +17,15 @@ pub(crate) enum Status {
 }
 
 impl Timing {
-    pub(crate) fn evaluate(
+    pub(crate) fn evaluate<A>(
         self,
         now: Time,
         ids: &[PressId],
         presses: &BTreeMap<PressId, Press>,
         missing: bool,
-        length: usize,
+        rule: &Definition<A>,
     ) -> Status {
-        if length == 1 {
+        if rule.keys.len() == 1 {
             return Status::Ready;
         }
 
@@ -94,17 +94,44 @@ impl Timing {
                 }
             }
             Self::Overlap { minimum_percent } => {
-                let Some(up) = presses[&last.1].up else {
-                    return Status::Waiting(None);
+                let later = &presses[&last.1];
+                let duration = match later.up {
+                    Some(up) => up - later.down,
+                    None if rule.continuous_thumb == Some(later.key) => {
+                        let Some(end) = common_end else {
+                            return Status::Waiting(None);
+                        };
+                        // Use the target's interval at release so a late thumb still has
+                        // to overlap enough of the target to become a reusable shift.
+                        let target_down = ids
+                            .iter()
+                            .map(|id| &presses[id])
+                            .filter(|press| {
+                                press.key != later.key && press.state != State::Continuous
+                            })
+                            .map(|press| press.down)
+                            .max()
+                            .unwrap_or(first.0);
+                        end - target_down
+                    }
+                    None => return Status::Waiting(None),
                 };
                 let overlap = common_end.unwrap() - common_start;
-                compare(overlap, up - last.0, |part, total| {
+                compare(overlap, duration, |part, total| {
                     part >= total * u128::from(minimum_percent)
                 })
             }
             Self::Lead { maximum_percent } => {
                 let lead = &presses[&first.1];
-                let Some(end) = lead.up.into_iter().chain(presses[&last.1].next_down).min() else {
+                let thumb_cutoff = common_end
+                    .filter(|_| lead.up.is_none() && rule.continuous_thumb == Some(lead.key));
+                let Some(end) = lead
+                    .up
+                    .into_iter()
+                    .chain(presses[&last.1].next_down)
+                    .chain(thumb_cutoff)
+                    .min()
+                else {
                     return Status::Waiting(None);
                 };
                 if end <= last.0 {

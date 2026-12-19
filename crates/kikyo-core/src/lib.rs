@@ -39,6 +39,9 @@ pub struct Context {
 pub struct Definition<A> {
     pub keys: Vec<Key>,
     pub continuous: Vec<Key>,
+    /// A held thumb's initial ratio can be resolved when its partner releases.
+    #[serde(default)]
+    pub continuous_thumb: Option<Key>,
     pub priority: i32,
     /// Commit this single only on release, for example a tap-only Space.
     pub on_release: bool,
@@ -86,6 +89,9 @@ impl<A> Layout<A> {
                     .iter()
                     .any(|k| definition.keys.binary_search(k).is_err())
                 || (definition.keys.len() == 1 && !definition.continuous.is_empty())
+                || definition
+                    .continuous_thumb
+                    .is_some_and(|key| definition.continuous.binary_search(&key).is_err())
             {
                 return Err(LayoutError::InvalidContinuousKeys(index));
             }
@@ -566,7 +572,7 @@ impl<A> Engine<A> {
                 Status::Waiting(None)
             } else {
                 self.timing
-                    .evaluate(self.now, ids, &self.presses, missing, rule.keys.len())
+                    .evaluate(self.now, ids, &self.presses, missing, rule)
             };
             candidates.record(self, entry, ids, status, missing);
             return;

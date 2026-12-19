@@ -2985,7 +2985,7 @@
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 9V6h15l-3-3M20 15v3H5l3 3" />
           </svg>
-          <span>連続シフト・反復</span>
+          <span>シフトキー</span>
         </button>
       </div>
     </div>
@@ -6757,7 +6757,7 @@
     /* ==================== PAGE: SHIFT & REPEAT ==================== */
     function drawShiftPage(id, ids) {
       const { inner } = pageFrame(
-        "連続シフト・反復",
+        "シフトキー",
         "文字キーと親指キーの連続シフトを、配列ごとに設定できます。",
         labelFor(id, ids),
       );
@@ -6852,8 +6852,8 @@
       el(inner, "div", { class: "section-heading" }, "親指シフト");
       const grid = el(inner, "div", { class: "thumb-grid" });
       const thumbModes = {
-        held: "連続シフトあり（保持）",
-        chord: "連続シフトなし（同時打鍵）",
+        continuous: "同時打鍵（連続シフト）",
+        chord: "同時打鍵（連続シフトなし）",
         prefix: "前置シフト",
       };
       const thumbKeyLabels = new Map([
@@ -6910,7 +6910,7 @@
         const draft = {
           key: override || value.key,
           mode:
-            get("override." + prefix + ".mode", id) || value.mode || "held",
+            get("override." + prefix + ".mode", id) || value.mode || "continuous",
           tap: get("override." + prefix + ".tap", id) || value.tap || "none",
           repeat:
             get("override." + prefix + ".repeat", id) ||
@@ -6937,8 +6937,19 @@
             draft.mode,
             (mode) =>
               update(mode === "prefix" ? { mode, tap: "none", repeat: "false" } : { mode }),
-            "保持では、親指キーを押したまま次の文字にもシフトがかかります。",
+            {
+              continuous: "どちらのキーが先でも同時打鍵を判定し、成立後は親指キーを離すまでシフトを使えます。",
+              chord: "どちらのキーが先でも同時打鍵を判定し、親指キーの押下を一度だけ使います。",
+              prefix: "親指キーの単打後、次の対象入力にシフトがかかります。",
+              held: "旧形式の保持設定です。親指キーを押している間、シフトがかかります。",
+            }[draft.mode],
           );
+          if (draft.mode === "held") {
+            const legacy = new Option("保持（旧形式）", "held", true, true);
+            legacy.disabled = true;
+            legacy.hidden = true;
+            select.add(legacy);
+          }
           select.disabled = !custom;
           if (custom && draft.mode !== "prefix") {
             selectField(

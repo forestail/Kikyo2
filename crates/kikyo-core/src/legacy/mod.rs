@@ -613,6 +613,7 @@ impl Document {
                 locations.push(cell.location);
                 definitions.push(Definition {
                     keys,
+                    continuous_thumb: None,
                     continuous: if continuous {
                         modifiers
                             .iter()
@@ -653,6 +654,7 @@ pub struct ThumbChord {
     pub plane: Layout<Cell>,
     pub tap: Cell,
     pub repeat: bool,
+    pub continuous: bool,
 }
 
 impl Layout<Cell> {
@@ -672,6 +674,10 @@ impl Layout<Cell> {
                     .filter(|definition| !reserved(&definition.keys))
                     .map(|mut definition| {
                         definition.keys.insert(0, chord.key);
+                        if chord.continuous {
+                            definition.continuous.push(chord.key);
+                            definition.continuous_thumb = Some(chord.key);
+                        }
                         definition.on_release = false;
                         definition.repeat_on_hold = false;
                         definition
@@ -683,6 +689,7 @@ impl Layout<Cell> {
             definitions.push(Definition {
                 keys: vec![chord.key],
                 continuous: Vec::new(),
+                continuous_thumb: None,
                 priority: 0,
                 on_release: true,
                 repeat_on_hold: chord.repeat,

@@ -65,6 +65,7 @@ pub enum ThumbMode {
     Held,
     Prefix,
     Chord,
+    Continuous,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -211,11 +212,12 @@ impl<'a> Directives<'a> {
                     "held" => ThumbMode::Held,
                     "prefix" => ThumbMode::Prefix,
                     "chord" => ThumbMode::Chord,
+                    "continuous" => ThumbMode::Continuous,
                     _ => {
                         return Err(error(
                             mode_at.line,
                             mode_at.column,
-                            "thumb mode must be held, prefix or chord",
+                            "thumb mode must be continuous, chord, prefix or legacy held",
                         ));
                     }
                 }

@@ -1483,6 +1483,22 @@ mod tests {
 
     #[test]
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_reuses_a_continuous_thumb_after_a_letter_first_chord() {
+        check_native_layout(
+            "[ローマ字シフト無し]\na\n[ローマ字左親指シフト]\nb\n;@kikyo2 version=1\n;@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n;@kikyo2 thumb.left.key=space\n;@kikyo2 thumb.left.mode=continuous\n;@kikyo2 thumb.left.tap=native",
+            "bba",
+            &[
+                (40, &[(0x02, false), (0x39, false)]),
+                (90, &[(0x02, true)]),
+                (30, &[(0x02, false)]),
+                (30, &[(0x02, true), (0x39, true)]),
+                (30, &[(0x02, false), (0x02, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_uses_left_alt_as_an_extended_thumb() {
         check_native_layout(
             "[機能キー]\n左Alt,拡張1\n[ローマ字シフト無し]\na\n[拡張親指シフト1]\nb\n;@kikyo2 version=1\n;@kikyo2 thumb.ext1.key=extended1\n;@kikyo2 thumb.ext1.mode=held\n;@kikyo2 thumb.ext1.tap=space",

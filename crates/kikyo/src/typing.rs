@@ -727,7 +727,7 @@ mod tests {
         for (options, fragment) in [
             (
                 LEFT.replace("mode=held", "mode=unknown"),
-                "held, prefix or chord",
+                "continuous, chord, prefix or legacy held",
             ),
             (LEFT.replace("mode=held", "mode=prefix"), "does not support"),
             (
@@ -874,16 +874,17 @@ mod tests {
                 include_bytes!("../../../layout/飛鳥かな配列.kky").as_slice(),
             ),
         ] {
-            let compile = || {
-                Snapshot::File {
-                    path: name.into(),
-                    bytes: bytes.to_vec(),
-                }
-                .compile()
-                .unwrap()
+            let snapshot = Snapshot::File {
+                path: name.into(),
+                bytes: bytes.to_vec(),
             };
+            let report = snapshot.inspect().unwrap();
+            for side in ["left", "right"] {
+                assert_eq!(report["thumb"][side]["value"]["mode"], "continuous");
+            }
+            let planes = snapshot.compile().unwrap();
             let replay = |keys: &[(Time, Input)]| {
-                let mut typing = Typing::new(compile(), ACTIVE);
+                let mut typing = Typing::new(planes.clone(), ACTIVE);
                 keys.iter()
                     .flat_map(|&(at, input)| {
                         let (captured, output) = send(&mut typing, ACTIVE, at, input);
@@ -920,6 +921,138 @@ mod tests {
                 expected.push(KeySpec::Scancode(thumb.0, false));
                 assert_eq!(separate, expected, "{name}: {thumb:?}");
             }
+        }
+    }
+
+    #[test]
+    fn nicola_registration_uses_its_selected_thumb_mode() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../layout/NICOLA配列.kky");
+        let letter = physical_key(0x1e, false);
+        let replay = |mode, first, second| {
+            let settings = format!(
+                "active-layout=nicola\n[layout.nicola]\nlayout={path}\n\
+                 override.timing.mode=lead\noverride.timing.lead_max_percent=50\n\
+                 override.thumb.left.key=muhenkan\noverride.thumb.left.mode={mode}\n\
+                 override.thumb.right.key=henkan\noverride.thumb.right.mode={mode}"
+            );
+            let (selection, _) = crate::profile::Selection::settings(&settings).unwrap();
+            let mut typing = Typing::new(selection.read(None).unwrap().compile().unwrap(), ACTIVE);
+            [
+                (0, Input::Down(first)),
+                (8_000, Input::Down(second)),
+                (30_000, Input::Up(letter)),
+                (
+                    35_000,
+                    Input::Up(if first == letter { second } else { first }),
+                ),
+            ]
+            .into_iter()
+            .flat_map(|(at, input)| {
+                let (captured, output) = send(&mut typing, ACTIVE, at, input);
+                assert!(captured);
+                output
+            })
+            .collect::<Vec<_>>()
+        };
+        for thumb in [physical_key(0x7b, false), CONVERT] {
+            let shifted = replay("held", thumb, letter);
+            assert_ne!(replay("held", letter, thumb), shifted);
+            assert_eq!(replay("chord", thumb, letter), shifted);
+            assert_eq!(replay("chord", letter, thumb), shifted);
+            assert_eq!(replay("continuous", thumb, letter), shifted);
+            assert_eq!(replay("continuous", letter, thumb), shifted);
+        }
+    }
+
+    #[test]
+    fn continuous_thumb_finishes_the_first_chord_before_release_and_shifts_again() {
+        let left = CHORD.replace("mode=chord", "mode=continuous");
+        let right = RIGHT.replace("mode=held", "mode=continuous");
+        for timing in [
+            FIXED,
+            ";@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50\n",
+            ";@kikyo2 timing.mode=lead\n;@kikyo2 timing.lead_max_percent=50\n",
+        ] {
+            let planes = compile(&format!("{left}{right}{timing}")).unwrap();
+            for (thumb, shifted) in [(SPACE, 'b'), (CONVERT, 'c')] {
+                for (first, second) in [(ONE, thumb), (thumb, ONE)] {
+                    let mut typing = Typing::new(planes.clone(), ACTIVE);
+                    let shifted = vec![KeySpec::Char(shifted)];
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 0, Input::Down(first)),
+                        (true, vec![])
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 8_000, Input::Down(second)),
+                        (true, vec![])
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 30_000, Input::Up(ONE)),
+                        (true, shifted.clone())
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 90_000, Input::Down(ONE)),
+                        (true, vec![])
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 100_000, Input::Up(ONE)),
+                        (true, shifted)
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 110_000, Input::Up(thumb)),
+                        (true, vec![])
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 120_000, Input::Down(ONE)),
+                        (true, vec![])
+                    );
+                    assert_eq!(
+                        send(&mut typing, ACTIVE, 130_000, Input::Up(ONE)),
+                        (true, vec![KeySpec::Char('a')])
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn continuous_thumb_needs_enough_overlap_when_the_letter_releases_first() {
+        let options = CHORD.replace("mode=chord", "mode=continuous");
+        let planes = compile(&format!(
+            "{options};@kikyo2 timing.mode=overlap\n;@kikyo2 timing.overlap_min_percent=50"
+        ))
+        .unwrap();
+        let mut typing = Typing::new(planes, ACTIVE);
+        for (at, input, expected) in [
+            (0, Input::Down(ONE), vec![]),
+            (26_000, Input::Down(SPACE), vec![]),
+            (30_000, Input::Up(ONE), vec![KeySpec::Char('a')]),
+            (
+                60_000,
+                Input::Up(SPACE),
+                vec![KeySpec::Scancode(0x39, false)],
+            ),
+        ] {
+            assert_eq!(send(&mut typing, ACTIVE, at, input), (true, expected));
+        }
+    }
+
+    #[test]
+    fn continuous_thumb_cannot_start_after_the_fixed_press_window() {
+        let options = CHORD.replace("mode=chord", "mode=continuous");
+        let planes = compile(&format!("{options}{FIXED}")).unwrap();
+        for (first, second) in [(SPACE, ONE), (ONE, SPACE)] {
+            let mut typing = Typing::new(planes.clone(), ACTIVE);
+            let output: Vec<_> = [
+                (0, Input::Down(first)),
+                (26_000, Input::Down(second)),
+                (60_000, Input::Up(ONE)),
+                (70_000, Input::Up(SPACE)),
+            ]
+            .into_iter()
+            .flat_map(|(at, input)| send(&mut typing, ACTIVE, at, input).1)
+            .collect();
+            assert_eq!(output, [KeySpec::Char('a'), KeySpec::Scancode(0x39, false)]);
         }
     }
 

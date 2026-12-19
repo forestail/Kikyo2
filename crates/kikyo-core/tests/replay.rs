@@ -33,6 +33,7 @@ fn definition(keys: &str, shift: &str, action: &'static str) -> Definition<&'sta
     Definition {
         keys: keys.chars().map(key).collect(),
         continuous: shift.chars().map(key).collect(),
+        continuous_thumb: None,
         priority: 0,
         on_release: keys == " ",
         repeat_on_hold: false,

@@ -587,7 +587,12 @@ impl Snapshot {
                     } else {
                         json!({
                             "key": thumb.key,
-                            "mode": match thumb.mode { ThumbMode::Held => "held", ThumbMode::Prefix => "prefix", ThumbMode::Chord => "chord" },
+                            "mode": match thumb.mode {
+                                ThumbMode::Held => "held",
+                                ThumbMode::Prefix => "prefix",
+                                ThumbMode::Chord => "chord",
+                                ThumbMode::Continuous => "continuous",
+                            },
                             "tap": match thumb.tap { ThumbTap::None => "none", ThumbTap::Native => "native", ThumbTap::Space => "space" },
                             "repeat": thumb.repeat
                         })
@@ -676,7 +681,7 @@ impl Snapshot {
                 ThumbTap::Space => Some(space),
             };
             describe_thumb(None);
-            if thumb.mode == ThumbMode::Chord {
+            if matches!(thumb.mode, ThumbMode::Chord | ThumbMode::Continuous) {
                 let tap = tap.map_or(Cell::Suppress, |key| {
                     Cell::Sequence(vec![KeyStroke {
                         key: KeySpec::Scancode(key.0 & 0x7fff, key.0 & 0x8000 != 0),
@@ -689,6 +694,7 @@ impl Snapshot {
                         plane,
                         tap,
                         repeat: thumb.repeat,
+                        continuous: thumb.mode == ThumbMode::Continuous,
                     },
                     (origin, thumb.at),
                 ));

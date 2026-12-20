@@ -142,3 +142,13 @@
 'Ｑ','Ｗ','Ｅ','Ｒ','Ｔ','Ｙ','Ｕ','Ｉ','Ｏ','Ｐ','＠','［'
 'Ａ','Ｓ','Ｄ','Ｆ','Ｇ','Ｈ','Ｊ','Ｋ','Ｌ','；','：','］'
 'Ｚ','Ｘ','Ｃ','Ｖ','Ｂ','Ｎ','Ｍ','，','．','／','＿'
+
+[桔梗設定]
+thumb.left.key=space
+thumb.left.mode=continuous
+thumb.left.repeat=false
+thumb.left.tap=native
+thumb.right.key=henkan
+thumb.right.mode=continuous
+thumb.right.repeat=false
+thumb.right.tap=native

@@ -375,6 +375,53 @@ fn write_definition(path: &Path, settings: &str, request: &Value) -> Result<Path
     Ok(target)
 }
 
+fn duplicate_definition(mut source: crate::profile::Snapshot, request: &Value) -> Result<Vec<u8>> {
+    let effective = source.inspect()?;
+    let (path, bytes) = source.definition();
+    let kky = is_kky(path);
+    let decoded = kikyo_core::legacy::decode(bytes)?;
+    let DefinitionParts { table, .. } = split_definition(&decoded, kky);
+    let table = if let Some(draft) = request["table"].as_str() {
+        let original = request["original"]
+            .as_str()
+            .ok_or("元の定義がありません。")?;
+        if request["definitionPath"].as_str().map(Path::new) != Some(path.as_path())
+            || base64::engine::general_purpose::STANDARD.decode(original)? != *bytes
+        {
+            return Err("定義ファイルが変更されました。再読み込みしてください。".into());
+        }
+        draft
+    } else {
+        &table
+    };
+
+    let mut options = serde_json::Map::new();
+    let mut copy = |prefix: &str, values: &Value| -> Result<()> {
+        for (key, value) in values.as_object().ok_or("配列の設定値がありません。")? {
+            let value = value
+                .as_str()
+                .map_or_else(|| value.to_string(), str::to_owned);
+            options.insert(format!("{prefix}.{key}"), json!(value));
+        }
+        Ok(())
+    };
+    copy("timing", &effective["timing"]["value"])?;
+    for slot in ["left", "right", "ext1", "ext2"] {
+        copy(&format!("thumb.{slot}"), &effective["thumb"][slot]["value"])?;
+    }
+    for key in ["continuous", "repeat_assigned", "repeat_unassigned"] {
+        options.insert(
+            format!("character.{key}"),
+            json!(effective["character"][key]["value"].to_string()),
+        );
+    }
+    let definition = compose_definition(&json!({"table": table, "options": options}), bytes, kky)?;
+    *bytes = [b"\xef\xbb\xbf".as_slice(), definition.as_bytes()].concat();
+    path.set_extension("kky");
+    source.compile_definition()?;
+    Ok(std::mem::take(source.definition().1))
+}
+
 #[cfg(windows)]
 fn choose_file(
     parent: Option<&tao::window::Window>,
@@ -574,17 +621,27 @@ fn handle(
         let file = choose_file(parent, false, None)?;
         return Ok(json!({"file":file,"add":op=="browse-add"}));
     }
-    if matches!(op, "new-definition" | "save-definition-as") {
-        let definition = if op == "new-definition" {
-            "; 新しい配列\n[ローマ字シフト無し]\n,,,,,,,,,,,,\n,,,,,,,,,,,\na,s,d,f,g,h,j,k,l,,,\n"
-                .to_owned()
+    if matches!(
+        op,
+        "new-definition" | "save-definition-as" | "duplicate-definition"
+    ) {
+        let duplicate = op == "duplicate-definition";
+        let bytes = if duplicate {
+            let settings = request["text"].as_str().ok_or("設定ファイルがありません")?;
+            duplicate_definition(snapshot(path, settings)?, &request)?
         } else {
-            let original = base64::engine::general_purpose::STANDARD.decode(
-                request["original"]
-                    .as_str()
-                    .ok_or("元の定義ファイルがありません")?,
-            )?;
-            compose_definition(&request, &original, request["sourceKky"] == true)?
+            let definition = if op == "new-definition" {
+                "; 新しい配列\n[ローマ字シフト無し]\n,,,,,,,,,,,,\n,,,,,,,,,,,\na,s,d,f,g,h,j,k,l,,,\n"
+                    .to_owned()
+            } else {
+                let original = base64::engine::general_purpose::STANDARD.decode(
+                    request["original"]
+                        .as_str()
+                        .ok_or("元の定義ファイルがありません")?,
+                )?;
+                compose_definition(&request, &original, request["sourceKky"] == true)?
+            };
+            [b"\xef\xbb\xbf".as_slice(), definition.as_bytes()].concat()
         };
         let Some(target) = choose_file(parent, true, None)? else {
             return Ok(json!({"file":null}));
@@ -597,14 +654,22 @@ fn handle(
         if !is_kky(&target) {
             return Err("拡張子には .kky を指定してください。".into());
         }
-        let bytes = [b"\xef\xbb\xbf".as_slice(), definition.as_bytes()].concat();
-        crate::profile::Snapshot::File {
-            path: target.clone(),
-            bytes: bytes.clone(),
+        if !duplicate {
+            crate::profile::Snapshot::File {
+                path: target.clone(),
+                bytes: bytes.clone(),
+            }
+            .compile()?;
         }
-        .compile()?;
-        create_new(&target, &bytes)?;
-        return Ok(json!({"file":target,"add":true,"defined":true}));
+        if let Err(error) = create_new(&target, &bytes) {
+            if error.kind() == std::io::ErrorKind::AlreadyExists {
+                return Err(
+                    "同じ名前のファイルが存在します。別のファイル名で保存してください。".into(),
+                );
+            }
+            return Err(error.into());
+        }
+        return Ok(json!({"file":target,"add":true,"duplicate":duplicate}));
     }
     if op == "write-definition" {
         let settings = request["text"].as_str().ok_or("設定ファイルがありません")?;
@@ -859,6 +924,73 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
     #[test]
+    fn duplicate_embeds_current_settings_and_keeps_the_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "kikyo-duplicate-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let settings_path = dir.join("settings.ini");
+        let source_path = dir.join("元の配列.kky");
+        let copy_path = dir.join("練習用.kky");
+        let source = "; 配列の説明\r\n[ローマ字シフト無し]\r\na\r\n[ローマ字左親指シフト]\r\nb\r\n\r\n[桔梗設定]\r\n; 設定の説明\r\ntiming.mode=lead\r\ntiming.lead_max_percent=50\r\n";
+        let original = kikyo_core::legacy::encode_edit(source, &[0xff, 0xfe]).unwrap();
+        create_new(&source_path, &original).unwrap();
+        let settings = "active-layout=source\n[layout.source]\nlayout=元の配列.kky\noverride.timing.mode=overlap\noverride.timing.overlap_min_percent=72\noverride.character.continuous=true\noverride.character.repeat_assigned=false\noverride.thumb.left.key=space\noverride.thumb.left.mode=continuous\noverride.thumb.left.tap=space\noverride.thumb.left.repeat=true\n";
+        let current = inspect(&settings_path, settings).unwrap();
+        let mut request = json!({
+            "table": current["definition"]["table"].as_str().unwrap().replace("\r\na\r\n", "\r\nc\r\n"),
+            "original": current["definition"]["original"],
+            "definitionPath": current["layout"]["path"],
+        });
+        let bytes =
+            duplicate_definition(snapshot(&settings_path, settings).unwrap(), &request).unwrap();
+        assert!(create_new(&source_path, &bytes).is_err());
+        create_new(&copy_path, &bytes).unwrap();
+        assert!(create_new(&copy_path, &original).is_err());
+        assert_eq!(fs::read(&source_path).unwrap(), original);
+        assert_eq!(fs::read(&copy_path).unwrap(), bytes);
+        let copy = inspect(&settings_path, "layout=練習用.kky\n").unwrap();
+        for (group, field) in [
+            ("character", "continuous"),
+            ("character", "repeat_assigned"),
+            ("character", "repeat_unassigned"),
+            ("thumb", "left"),
+            ("thumb", "right"),
+        ] {
+            assert_eq!(copy[group][field]["value"], current[group][field]["value"]);
+        }
+        assert_eq!(copy["timing"]["value"], current["timing"]["value"]);
+        assert_eq!(copy["timing"]["source"]["kind"], "layout");
+        assert_eq!(copy["definition"]["table"], request["table"]);
+        let decoded = kikyo_core::legacy::decode(&bytes).unwrap();
+        assert!(decoded.contains("; 配列の説明\r\n"));
+        assert!(decoded.contains("; 設定の説明\r\n"));
+        request["original"] = json!("c3RhbGU=");
+        assert!(
+            duplicate_definition(snapshot(&settings_path, settings).unwrap(), &request).is_err()
+        );
+
+        let legacy = crate::profile::Snapshot::File {
+            path: dir.join("old.yab"),
+            bytes: "[ローマ字シフト無し]\na\n".as_bytes().to_vec(),
+        };
+        let converted = duplicate_definition(legacy, &Value::Null).unwrap();
+        assert!(
+            kikyo_core::legacy::decode(&converted)
+                .unwrap()
+                .contains(PROFILE_SECTION)
+        );
+        fs::remove_file(source_path).unwrap();
+        fs::remove_file(copy_path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn about_handler_returns_metadata_and_rejects_unlisted_urls() {
         let mut original = String::new();
         let response = handle(
@@ -919,17 +1051,19 @@ mod tests {
                 None,
             )
         };
-        assert_eq!(
-            request("preview", &change).unwrap()["report"]["character"]["continuous"]["value"],
-            true
-        );
+        let baseline =
+            request("preview", DEFAULT).unwrap()["report"]["character"]["continuous"].clone();
+        let preview = request("preview", &change).unwrap();
+        let continuous = &preview["report"]["character"]["continuous"];
+        assert_eq!(continuous["value"], true);
+        assert_eq!(continuous["source"]["kind"], "registration");
         assert!(request("save", "active-layout=missing").is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), DEFAULT);
         request("save", &change).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), change);
         assert_eq!(
-            request("save", DEFAULT).unwrap()["report"]["character"]["continuous"]["source"]["kind"],
-            "default"
+            request("save", DEFAULT).unwrap()["report"]["character"]["continuous"],
+            baseline
         );
         fs::write(&path, "# external").unwrap();
         assert!(request("save", &change).is_err());

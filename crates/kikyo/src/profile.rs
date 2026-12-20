@@ -7,13 +7,14 @@ use std::time::Duration;
 
 use kikyo_core::legacy::{
     Cell, Document, FunctionTarget, KeySpec, KeyStroke, KeyboardMap, Location, Modifiers,
-    ProfileOptions, ThumbChord, ThumbMode, ThumbTap, new_ax, new_jis_106, new_us_101, physical_key,
+    ProfileOptions, ThumbChord, ThumbMode, ThumbOption, ThumbTap, new_ax, new_jis_106, new_us_101,
+    physical_key,
 };
 use kikyo_core::{Key, Layout, Timing};
 use serde_json::{Value, json};
 
-const DEFAULT_TIMING: Timing = Timing::Overlap {
-    minimum_percent: 35,
+const DEFAULT_TIMING: Timing = Timing::Lead {
+    maximum_percent: 50,
 };
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -267,9 +268,12 @@ impl Selection {
         for layout in &layouts {
             *counts.entry(layout.label.clone()).or_insert(0) += 1;
         }
+        let mut positions = BTreeMap::new();
         for layout in &mut layouts {
             if counts[&layout.label] > 1 {
-                layout.label = format!("{}（{}）", layout.label, layout.id);
+                let position = positions.entry(layout.label.clone()).or_insert(0);
+                *position += 1;
+                layout.label = format!("{}（{}）", layout.label, position);
             }
         }
         selected.active_line = at.line;
@@ -417,7 +421,7 @@ pub(crate) enum Snapshot {
 }
 
 impl Snapshot {
-    pub(crate) fn definition(&mut self) -> (&Path, &mut Vec<u8>) {
+    pub(crate) fn definition(&mut self) -> (&mut PathBuf, &mut Vec<u8>) {
         match self {
             Self::File { path, bytes } => (path, bytes),
             Self::Registered { source, .. }
@@ -514,13 +518,26 @@ impl Snapshot {
             report["keymap"] = json!(map.name);
             report["keymapKeys"] = json!(map.key_names().collect::<Vec<_>>());
         }
-        let options = sources
+        let mut options = sources
             .iter()
             .rev()
             .flatten()
             .fold(ProfileOptions::default(), |options, (overrides, _, _)| {
                 options.with_overrides(overrides)
             });
+        // Resolve explicit assignments first so defaults can yield to a key already in use.
+        for (slot, key) in [("left", "muhenkan"), ("right", "henkan")] {
+            if !options.thumbs.iter().any(|thumb| thumb.slot == slot) {
+                options.thumbs.push(ThumbOption {
+                    slot,
+                    key: key.into(),
+                    mode: ThumbMode::Continuous,
+                    tap: ThumbTap::Native,
+                    repeat: false,
+                    at: Location { line: 1, column: 1 },
+                });
+            }
+        }
         let uses_kana = document.section("ローマ字シフト無し").is_none()
             && document.section("かなシフト無し").is_some();
         let thumb_section = |slot: &str| {
@@ -536,13 +553,14 @@ impl Snapshot {
         let timing = options.timing.unwrap_or(DEFAULT_TIMING);
         let repeat_assigned = options.repeat_assigned.unwrap_or(true);
         let repeat_unassigned = options.repeat_unassigned.unwrap_or(true);
-        let source = |defined: &dyn Fn(&ProfileOptions) -> bool| {
-            sources
+        let source_from = |skip, defined: &dyn Fn(&ProfileOptions) -> bool| {
+            sources[skip..]
                 .iter()
                 .flatten()
                 .find(|(options, _, _)| defined(options))
                 .map_or(("default", None), |&(_, kind, path)| (kind, path))
         };
+        let source = |defined: &dyn Fn(&ProfileOptions) -> bool| source_from(0, defined);
         if let Some(report) = report.as_deref_mut() {
             report["layout"] = json!({"path": path, "name": document.name});
             report["layout"]["input"] = json!(if uses_kana { "kana" } else { "romaji" });
@@ -553,11 +571,38 @@ impl Snapshot {
                     .collect::<Vec<_>>()
             );
             report["timing"] = sourced(timing_value(timing), source(&|p| p.timing.is_some()));
+            let timing_base = document
+                .profile
+                .timing
+                .map(|timing| (timing, ("layout", Some(path))))
+                .or_else(|| {
+                    let (options, path) = legacy?;
+                    Some((options.timing?, ("legacy-default", Some(path))))
+                })
+                .unwrap_or((DEFAULT_TIMING, ("default", None)));
+            report["timingBase"] = sourced(timing_value(timing_base.0), timing_base.1);
             report["character"] = json!({
                 "continuous": sourced(json!(continuous), source(&|p| p.continuous.is_some())),
                 "repeat_assigned": sourced(json!(repeat_assigned), source(&|p| p.repeat_assigned.is_some())),
                 "repeat_unassigned": sourced(json!(repeat_unassigned), source(&|p| p.repeat_unassigned.is_some()))
             });
+            let character_base = |field: fn(&ProfileOptions) -> Option<bool>, default| {
+                let value = sources[1..]
+                    .iter()
+                    .flatten()
+                    .find_map(|(options, _, _)| field(options))
+                    .unwrap_or(default);
+                sourced(value.into(), source_from(1, &|p| field(p).is_some()))
+            };
+            report["characterBase"] = json!({
+                "continuous": character_base(|p| p.continuous, false),
+                "repeat_assigned": character_base(|p| p.repeat_assigned, true),
+                "repeat_unassigned": character_base(|p| p.repeat_unassigned, true),
+            });
+            for slot in ["left", "right", "ext1", "ext2"] {
+                report["thumbBase"][slot] =
+                    json!(source_from(1, &|p| p.thumbs.iter().any(|entry| entry.slot == slot)).0);
+            }
         }
         let section = if uses_kana {
             "かなシフト無し"
@@ -609,7 +654,7 @@ impl Snapshot {
                 continue;
             }
             let section = thumb_section(thumb.slot);
-            if inherited && document.section(&section).is_none() {
+            if (inherited || kind == "default") && document.section(&section).is_none() {
                 describe_thumb(Some("missing-plane"));
                 continue;
             }
@@ -637,6 +682,10 @@ impl Snapshot {
                 }
             })?;
             let key = virtual_source.or_else(|| map.key_named(&thumb.key));
+            if kind == "default" && key.is_none() {
+                describe_thumb(Some("missing-physical-source"));
+                continue;
+            }
             if inherited
                 && key.is_none()
                 && matches!(
@@ -669,6 +718,10 @@ impl Snapshot {
                     .iter()
                     .any(|(other, _): &(ThumbChord, _)| key == other.key)
             {
+                if kind == "default" {
+                    describe_thumb(Some("key-in-use"));
+                    continue;
+                }
                 return Err(at("another thumb slot already uses this key"));
             }
             let plane = document
@@ -1201,8 +1254,8 @@ mod tests {
         let legacy = snapshot("c.yab", A);
         assert_eq!(
             legacy.compile().unwrap().timing,
-            Timing::Overlap {
-                minimum_percent: 35
+            Timing::Lead {
+                maximum_percent: 50
             }
         );
         let initial = alpha.compile().unwrap();
@@ -1215,7 +1268,8 @@ mod tests {
         for (offset, selection, expected) in [
             (0, &alpha, "xxy"),
             (200, &beta, "abxc"),
-            (400, &legacy, "abxc"),
+            // The first pair meets the lead threshold exactly: 7 ms out of 14 ms.
+            (400, &legacy, "xxc"),
             (600, &alpha, "xxy"),
         ] {
             let planes = selection.compile().unwrap();

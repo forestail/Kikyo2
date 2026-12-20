@@ -2818,6 +2818,58 @@
       padding: 9px 20px;
     }
 
+    .setting-summary-values,
+    .setting-write-values {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 8px 16px;
+      margin: 12px 0;
+    }
+
+    .setting-summary-values dt,
+    .setting-write-values dt {
+      color: var(--text-muted);
+    }
+
+    .setting-summary-values dd,
+    .setting-write-values dd {
+      margin: 0;
+      font-weight: 700;
+    }
+
+    .timing-page .timing-summary-actions {
+      justify-content: flex-start;
+    }
+
+    .setting-write-dialog {
+      box-sizing: border-box;
+      width: min(530px, calc(100vw - 32px));
+      padding: 0;
+      border: 1px solid var(--border-subtle);
+      border-radius: 14px;
+      color: var(--text-primary);
+      background: var(--bg-surface);
+      box-shadow: var(--shadow-card);
+    }
+
+    .setting-write-dialog::backdrop {
+      background: rgb(26 28 55 / 35%);
+    }
+
+    .setting-write-path {
+      overflow-wrap: anywhere;
+    }
+
+    .setting-write-values {
+      padding: 12px;
+      border-radius: 8px;
+      background: var(--bg-subtle);
+    }
+
+    .setting-dialog-actions {
+      justify-content: flex-end;
+    }
+
     .timing-diagram-card .card-header {
       padding: 10px 18px;
     }
@@ -3048,7 +3100,7 @@
               <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
               <path d="M9.5 12h5" />
             </svg>
-            <span>除外設定</span>
+            <span>除外</span>
           </button>
         </div>
       </div>
@@ -3068,7 +3120,7 @@
               <circle cx="11" cy="7" r="2" />
               <circle cx="16" cy="17" r="2" />
             </svg>
-            <span>詳細設定 (INI)</span>
+            <span>設定詳細</span>
           </button>
         </div>
       </div>
@@ -3196,6 +3248,8 @@
     let tableDraft = "";
     let tableBase;
     let reportSelection;
+    let timingEdit;
+    let shiftEdit;
     let statistics;
     let statisticsLayout = "__all__";
     let showTraceCandidates = false;
@@ -3252,9 +3306,8 @@
 
     function labelForIn(src, id, ids = []) {
       const name = layoutNameIn(src, id);
-      return ids.some((other) => other !== id && layoutNameIn(src, other) === name)
-        ? name + "（" + id + "）"
-        : name;
+      const matches = ids.filter((other) => layoutNameIn(src, other) === name);
+      return matches.length > 1 ? name + "（" + (matches.indexOf(id) + 1) + "）" : name;
     }
 
     const lines = () => linesOf(text);
@@ -3362,6 +3415,8 @@
       message("確認中…", "info");
       $("#save").disabled = true;
       if (reportSelection !== selectionKey()) report = undefined;
+      if (timingEdit?.selection !== selectionKey()) timingEdit = undefined;
+      if (shiftEdit?.selection !== selectionKey()) shiftEdit = undefined;
       send("preview");
     }
 
@@ -3429,6 +3484,7 @@
       if ("file" in r) {
         if (r.file) {
           let id = get("active-layout");
+          const keymap = r.duplicate && id ? get("keymap", id) : "";
           if (r.add) {
             const existing = registered();
             const ids = new Set(lines().map((line) => line.trim()));
@@ -3441,6 +3497,7 @@
           }
           put("profile", "", id);
           put("layout", r.file, id);
+          if (keymap) put("keymap", keymap, id);
           tableBase = undefined;
           check();
           draw();
@@ -3462,6 +3519,7 @@
         return;
       }
       if ("text" in r) {
+        timingEdit = shiftEdit = undefined;
         tableBase = undefined;
         text = original = r.text;
         windows = r.windows;
@@ -3493,7 +3551,10 @@
           tableScrollTop = 0;
         }
       }
-      if (r.saved) original = pending;
+      if (r.saved) {
+        original = pending;
+        timingEdit = shiftEdit = undefined;
+      }
       $("#save").disabled = original === text;
       updateSidebarMeta();
       if (report.definitionError) {
@@ -3663,21 +3724,11 @@
       return { inner, header };
     }
 
-    const sourceLabel = (v) =>
-      ({
-        registration: "個別設定",
-        layout: "配列定義ファイル",
-        default: "既定値",
-        "legacy-default": "旧版引き継ぎ",
-      })[v.source.kind] || v.source.kind;
-
-    const sourceVariant = (v) =>
-      ({
-        registration: "accent",
-        layout: "success",
-        default: "",
-        "legacy-default": "warning",
-      })[v.source.kind] || "";
+    const baseSourceLabel = {
+      layout: "配列の初期値",
+      default: "Kikyo2 の既定値",
+      "legacy-default": "旧版から引き継いだ値",
+    };
 
     const modes = {
       fixed: "固定時間",
@@ -3713,6 +3764,7 @@
       options,
       table = report.definition.table,
       baseline = report.definition,
+      confirmed = false,
     ) {
       if (waiting) return;
       const op = report.definition.kky ? "write-definition" : "save-definition-as";
@@ -3724,6 +3776,7 @@
         return;
       if (
         op === "write-definition" &&
+        !confirmed &&
         !confirm("定義ファイルに保存しますか？\n" + report.layout.path)
       )
         return;
@@ -3739,51 +3792,6 @@
           sourceKky: baseline.kky,
         }),
       );
-    }
-
-    function definitionFooter(card, action, hint) {
-      const foot = el(card, "div", { class: "card-footer" });
-      el(
-        foot,
-        "span",
-        { class: "setting-hint", style: { marginTop: "0" } },
-        hint ||
-          (report.definition.kky
-            ? "変更した設定を現在の .kky ファイルへ保存できます。"
-            : ".kky 形式として別名保存すると設定も一緒に記録されます。"),
-      );
-      const label = report.definition.kky
-        ? action === "table"
-          ? "配列表を定義ファイルに保存"
-          : "定義ファイルに書き込む"
-        : ".kky として別名保存…";
-      const btn = el(foot, "button", { class: "btn btn-sm btn-subtle" }, label);
-      btn.onclick =
-        action === "table"
-          ? () => writeOptions(tableBase.options, tableDraft, tableBase)
-          : action;
-      return foot;
-    }
-
-    function usesIndividual(key, id) {
-      return (
-        Boolean(get("override." + key, id)) ||
-        !Object.hasOwn(report.definition.options, key)
-      );
-    }
-
-    function followField(parent, title, value, change, key, hint) {
-      const defined = Object.hasOwn(report.definition.options, key);
-      const { select, meta } = selectField(
-        parent,
-        title,
-        { "": "定義ファイルに従う", custom: "この配列の個別設定を使う" },
-        value ? "custom" : "",
-        change,
-        hint,
-      );
-      select.options[0].disabled = !defined;
-      return { select, meta };
     }
 
     function setGroup(prefix, values) {
@@ -4387,7 +4395,7 @@
     /* ==================== PAGE: LAYOUT ==================== */
     function drawLayoutPage(id, ids) {
       const { inner } = pageFrame(
-        "配列",
+        "配列設定",
         "使用する配列と物理キーマップを選び、定義ファイルの管理や配列表の編集を行えます。",
         null,
         true,
@@ -4479,7 +4487,7 @@
       const replaceRow = settingRow(
         mgmtBody,
         "定義ファイルを差し替え",
-        "登録IDと個別調整を保ったまま、参照先の定義ファイルだけを変更します。",
+        "この配列の表示名と個別調整を引き継いで、使う定義ファイルを変更します。",
       );
       el(
         replaceRow.control,
@@ -4491,32 +4499,22 @@
       const dupRow = settingRow(
         mgmtBody,
         "配列と打鍵設定を複製",
-        "同じ定義ファイルで別の打鍵設定を試したいときに便利です。",
+        "配列表と現在の打鍵設定を新しい .kky に保存して、配列一覧に追加します。",
       );
-      const dupInput = el(dupRow.control, "input", {
-        type: "text",
-        class: "input",
-        style: { width: "190px" },
-        placeholder: "新しいID（半角英数字）",
-        "aria-label": "複製の名前",
-      });
-      el(dupRow.control, "button", { class: "btn btn-sm" }, "複製").onclick = () => {
-        const v = dupInput.value.trim();
-        if (
-          !/^[a-zA-Z0-9_-]+$/.test(v) ||
-          ids.includes(v) ||
-          (!id && v === "default")
-        ) {
-          return message(
-            "重複しない半角英数字・ハイフン・下線のIDを指定してください",
-            "error",
-          );
-        }
-        const old = registered();
-        const [s, e] = bounds(old);
-        text += "\n[layout." + v + "]\n" + lines().slice(s, e).join("\n") + "\n";
-        put("active-layout", v);
-        check();
+      const duplicate = el(dupRow.control, "button", { class: "btn btn-sm" }, "複製して保存…");
+      duplicate.disabled = !report?.definition || Boolean(report.definitionError);
+      duplicate.onclick = () => {
+        if (waiting) return;
+        waiting = true;
+        window.ipc.postMessage(JSON.stringify({
+          op: "duplicate-definition",
+          text,
+          ...(tableDirty() && {
+            table: tableDraft,
+            original: tableBase.original,
+            definitionPath: tableBase.path,
+          }),
+        }));
       };
 
       {
@@ -6909,9 +6907,63 @@
       }
     }
 
+    function timingLabel(key) {
+      if (key === "timing.mode") return "判定方式";
+      const param = key.slice("timing.".length);
+      return Object.values(params).find((fields) => fields[param])[param][0].replace(/（.+）$/, "");
+    }
+
+    function timingDisplay(key, value) {
+      if (value == null) return "未設定";
+      if (key === "timing.mode") return modes[value];
+      return value + (key.endsWith("_ms") ? " ms" : "%");
+    }
+
+    function confirmSettingWrite(parent, prefix, primary, changes, label, display, context) {
+      if (waiting) return;
+      const { definition, layout } = report;
+      const before = definition.options;
+      const adding = !Object.hasOwn(before, primary);
+      const title = definition.kky
+        ? (adding ? "定義ファイルに設定値を追加する" : "定義ファイルに設定値を書き込む")
+        : ".kky として別名保存";
+      const dialog = el(parent, "dialog", {
+        class: "setting-write-dialog",
+        "aria-labelledby": "setting-write-title",
+      });
+      const body = el(dialog, "div", { class: "card-body-pad" });
+      el(body, "h2", { id: "setting-write-title", class: "card-title" }, title);
+      el(body, "p", { class: "setting-hint setting-write-path" },
+        definition.kky ? "書き込み先: " + layout.path : "保存元: " + layout.path);
+      if (context) el(body, "p", { class: "card-title" }, context);
+      const rows = el(body, "dl", { class: "setting-write-values" });
+      for (const [key, value] of Object.entries(changes)) {
+        const newValue = display(key, value);
+        const displayValue = Object.hasOwn(before, key)
+          ? display(key, before[key]) + " → " + newValue
+          : newValue;
+        el(rows, "dt", {}, label(key));
+        el(rows, "dd", {}, displayValue);
+      }
+      el(body, "p", { class: "setting-hint" }, definition.kky
+        ? "同じファイルの値を使うほかの登録にも反映されます。登録ごとの調整値がある場合は、その値が優先されます。"
+        : "保存先は次の画面で選びます。保存したファイルは新しい配列として登録されます。");
+      const foot = el(dialog, "div", { class: "card-footer setting-dialog-actions" });
+      const cancel = el(foot, "button", { class: "btn btn-subtle", autofocus: true }, "キャンセル");
+      cancel.onclick = () => dialog.close();
+      const apply = el(foot, "button", { class: "btn btn-primary" },
+        definition.kky ? (adding ? "追加する" : "書き込む") : "保存先を選ぶ");
+      apply.onclick = () => {
+        dialog.close();
+        writeOptions(definitionOptions(prefix, changes), definition.table, definition, true);
+      };
+      dialog.onclose = () => dialog.remove();
+      dialog.showModal();
+    }
+
     function drawTimingPage(id, ids) {
       const { inner } = pageFrame(
-        "同時打鍵",
+        "同時打鍵設定",
         "複数のキーを同時押しとして認識する判定方式と閾値を調整します。",
         labelFor(id, ids),
       );
@@ -6929,106 +6981,124 @@
         return;
       }
 
-      const t = report.timing;
-      const mode = get("override.timing.mode", id) || t.value.mode;
-      const custom = usesIndividual("timing.mode", id);
+      const base = report.timingBase;
+      const key = selectionKey();
+      const current = get("override.timing.mode", id) ? report.timing.value : base.value;
+      const mode = get("override.timing.mode", id) || current.mode;
+      const custom = Boolean(get("override.timing.mode", id));
+      const editing = timingEdit?.selection === key;
+      const baseLabel = baseSourceLabel[base.source.kind];
 
       function timingValues(targetMode) {
-        const current = get("active-layout");
-        const same = get("override.timing.mode", current) === targetMode;
         const values = { "timing.mode": targetMode };
-        for (const [key, [, fallback]] of Object.entries(params[targetMode])) {
-          const saved = same ? get("override.timing." + key, current) : "";
-          values["timing." + key] = String(
-            saved || t.value[key] || (t.value[key] === 0 ? 0 : fallback),
-          );
+        for (const [param, [, fallback]] of Object.entries(params[targetMode])) {
+          const setting = "timing." + param;
+          const override = targetMode === mode ? get("override." + setting, id) : "";
+          values[setting] = String(override || (current[param] ?? base.value[param] ?? fallback));
         }
         return values;
       }
 
-      const liveValues = { ...timingValues(mode) };
-      let diagramCard = null;
-      const refreshDiagram = () => {
-        if (diagramCard) renderTimingDiagram(diagramCard, mode, liveValues);
-      };
-
-      // Effective summary strip
-      const summary = el(inner, "div", { class: "summary-strip" });
-      const sumMain = el(summary, "div", { class: "summary-strip-main" });
-      el(sumMain, "span", {}, "現在の実効設定:");
-      const valDesc = Object.entries(params[t.value.mode])
-        .map(([k, [label]]) => `${label.replace(/（.+）/, "")} ${t.value[k]}${k.endsWith("ms") ? "ms" : "%"}`)
-        .join(" / ");
-      el(sumMain, "strong", {}, `${modes[t.value.mode]}（${valDesc}）`);
-      makeBadge(summary, sourceLabel(t), sourceVariant(t));
-
+      const values = timingValues(mode);
       const card = el(inner, "section", { class: "card" });
+      const head = el(card, "div", { class: "card-header" });
+      el(head, "h2", { class: "card-title" }, editing ? "同時打鍵の調整" : "現在の設定");
       const body = el(card, "div", { class: "card-body" });
+      let refreshDiagram = () => {};
 
-      followField(
-        body,
-        "設定の適用元",
-        custom,
-        (choice) => setGroup("timing", choice ? timingValues(mode) : {}),
-        "timing.mode",
-        "定義ファイル側の推奨値をそのまま使うか、この登録だけ上書きするかを選べます。",
-      );
+      function update(next) {
+        setGroup("timing", next);
+        timingEdit.selection = selectionKey();
+        timingEdit.latestText = text;
+      }
 
-      const { select: modeSel } = selectField(
-        body,
-        "判定方式",
-        modes,
-        mode,
-        (value) => setGroup("timing", timingValues(value)),
-        modeHints[mode],
-      );
-      modeSel.disabled = !custom;
-
-      for (const [key, [title]] of Object.entries(params[mode])) {
-        const setting = "timing." + key;
-        const currentValue = liveValues[setting];
-        const updateSetting = (value) => {
-          liveValues[setting] = value;
-          setGroup("timing", { ...timingValues(mode), [setting]: value });
-          refreshDiagram();
+      if (editing) {
+        const cancel = el(head, "button", { class: "btn btn-sm btn-subtle" }, "調整を取り消す");
+        cancel.onclick = () => {
+          if (text === timingEdit.latestText) text = timingEdit.originalText;
+          else if (timingEdit.latestText !== timingEdit.originalText) setGroup("timing", timingEdit.overrides);
+          timingEdit = undefined;
+          check();
         };
-        if (key.endsWith("_percent")) {
-          const { input, range } = rangeNumberField(
-            body,
-            title,
-            currentValue,
-            updateSetting,
-            { min: 0, max: 100, step: 1, unit: "%" },
-          );
-          input.disabled = !custom;
-          range.disabled = !custom;
+        const inputs = [];
+        const { select } = selectField(body, "判定方式", modes, mode, (value) => {
+          update(timingValues(value));
+        }, modeHints[mode]);
+        for (const [param, [title]] of Object.entries(params[mode])) {
+          const setting = "timing." + param;
+          const onChange = (value) => {
+            write.disabled = inputs.some((input) => !input.validity.valid);
+            if (write.disabled) return;
+            for (const [index, field] of Object.keys(params[mode]).entries()) {
+              values["timing." + field] = inputs[index].value;
+            }
+            update(values);
+            refreshDiagram();
+          };
+          const percent = param.endsWith("_percent");
+          const { input } = percent
+            ? rangeNumberField(body, title, values[setting], onChange)
+            : inputField(body, title, "number", values[setting], onChange);
+          input.required = true;
+          if (!percent) input.min = param === "min_overlap_ms" ? 1 : 0;
+          inputs.push(input);
+        }
+        el(body, "p", { class: "setting-hint" },
+          "保存すると、この登録に適用されます。");
+        const foot = el(card, "div", { class: "card-footer" });
+        const write = el(foot, "button", { class: "btn btn-sm btn-subtle" },
+          report.definition.kky ? "定義ファイルに設定値を書き込む…" : ".kky として別名保存…");
+        write.disabled = inputs.some((input) => !input.validity.valid);
+        write.onclick = () => confirmSettingWrite(inner, "timing", "timing.mode", { ...values }, timingLabel, timingDisplay);
+        if (timingEdit.focus) {
+          timingEdit.focus = false;
+          select.focus();
+        }
+      } else {
+        makeBadge(head, custom ? "調整済み" : baseLabel, custom ? "accent" : "");
+        const used = el(body, "dl", { class: "setting-summary-values" });
+        for (const [setting, value] of Object.entries(values)) {
+          el(used, "dt", {}, timingLabel(setting));
+          el(used, "dd", {}, timingDisplay(setting, value));
+        }
+        const foot = el(card, "div", { class: "card-footer timing-summary-actions" });
+        const edit = el(foot, "button", { class: "btn btn-sm btn-subtle" },
+          custom ? "編集" : "この設定を調整");
+        edit.onclick = () => {
+          timingEdit = {
+            selection: key,
+            originalText: text,
+            latestText: text,
+            overrides: Object.fromEntries(Object.keys(values)
+              .map((setting) => [setting, get("override." + setting, id)])
+              .filter(([, value]) => value !== "")),
+            focus: true,
+          };
+          draw();
+        };
+        if (custom) {
+          const reset = el(foot, "button", { class: "btn btn-sm btn-ghost" },
+            baseLabel + "に戻す");
+          reset.onclick = () => {
+            setGroup("timing", {});
+            check();
+          };
         } else {
-          const { input } = inputField(
-            body,
-            title,
-            "number",
-            currentValue,
-            updateSetting,
-          );
-          input.disabled = !custom;
-          input.min = key === "min_overlap_ms" ? 1 : 0;
+          el(foot, "span", { class: "setting-hint" }, base.source.kind === "layout"
+            ? "変更はこの登録にだけ適用されます。"
+            : "配列定義に同時打鍵の設定がないため、" + baseLabel + "を使用しています。");
         }
       }
 
-      if (custom) {
-        definitionFooter(card, () =>
-          writeOptions(definitionOptions("timing", timingValues(mode))),
-        );
-      }
-
-      diagramCard = el(inner, "section", { class: "card timing-diagram-card" });
+      const diagram = el(inner, "section", { class: "card timing-diagram-card" });
+      refreshDiagram = () => renderTimingDiagram(diagram, mode, values);
       refreshDiagram();
     }
 
     /* ==================== PAGE: SHIFT & REPEAT ==================== */
     function drawShiftPage(id, ids) {
       const { inner } = pageFrame(
-        "シフトキー",
+        "シフトキー設定",
         "文字キーと親指キーの連続シフトを、配列ごとに設定できます。",
         labelFor(id, ids),
       );
@@ -7043,6 +7113,63 @@
             : report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
         );
         return;
+      }
+
+      const selection = selectionKey();
+      const isEditing = (prefix) => shiftEdit?.selection === selection && shiftEdit.prefix === prefix;
+      const enabledLabel = (value) => String(value) === "true" ? "有効" : "無効";
+
+      function updateShift(prefix, changes) {
+        setGroup(prefix, changes);
+        shiftEdit.selection = selectionKey();
+        shiftEdit.latestText = text;
+      }
+
+      function shiftActions(parent, prefix, primary, baseLabel, title, changes, label, display) {
+        const custom = Boolean(get("override." + primary, id));
+        if (isEditing(prefix)) {
+          const cancel = el(parent, "button", { class: "btn btn-sm btn-subtle" }, "調整を取り消す");
+          cancel.onclick = () => {
+            if (text === shiftEdit.latestText) text = shiftEdit.originalText;
+            else if (shiftEdit.latestText !== shiftEdit.originalText) setGroup(prefix, shiftEdit.overrides);
+            shiftEdit = undefined;
+            check();
+          };
+          const write = el(parent, "button", { class: "btn btn-sm btn-subtle" },
+            report.definition.kky ? "定義ファイルに設定値を書き込む…" : ".kky として別名保存…");
+          write.onclick = () => confirmSettingWrite(inner, prefix, primary, changes, label, display, title);
+          el(parent, "span", { class: "setting-hint" }, "保存すると、この登録に適用されます。");
+          return;
+        }
+        const edit = el(parent, "button", { class: "btn btn-sm btn-subtle" },
+          custom ? "編集" : "この設定を調整");
+        edit.onclick = () => {
+          const [start, end] = bounds(id);
+          const key = "override." + prefix;
+          const overrides = {};
+          for (const line of lines().slice(start, end)) {
+            const name = line.split("=")[0].trim();
+            if (name === key || name.startsWith(key + ".")) {
+              overrides[name.slice("override.".length)] = get(name, id);
+            }
+          }
+          shiftEdit = { selection, prefix, originalText: text, latestText: text, overrides, focus: true };
+          draw();
+        };
+        if (custom) {
+          const reset = el(parent, "button", { class: "btn btn-sm btn-ghost" }, baseLabel + "に戻す");
+          reset.onclick = () => {
+            setGroup(prefix, {});
+            check();
+          };
+        }
+      }
+
+      function focusShiftInput(select) {
+        if (shiftEdit.focus) {
+          shiftEdit.focus = false;
+          select.focus();
+        }
       }
 
       const charCard = el(inner, "section", { class: "card" });
@@ -7070,54 +7197,32 @@
         const c = report.character[key];
         const setting = "character." + key;
         const value = get("override." + setting, id) || String(c.value);
-        const custom = usesIndividual(setting, id);
-        const defined = Object.hasOwn(report.definition.options, setting);
+        const base = report.characterBase[key];
+        const baseLabel = baseSourceLabel[base.source.kind];
+        const custom = Boolean(get("override." + setting, id));
 
         const item = el(charBody, "div", { class: "char-item" });
         const head = el(item, "div", { class: "char-item-head" });
         const left = el(head, "div", { class: "setting-meta" });
         const titleEl = el(left, "div", { class: "char-item-title" }, title);
-        makeBadge(titleEl, c.value ? "有効" : "無効", c.value ? "success" : "");
+        makeBadge(titleEl, enabledLabel(value), value === "true" ? "success" : "");
         el(left, "span", { class: "setting-hint" }, desc);
-        makeBadge(head, sourceLabel(c), sourceVariant(c));
+        makeBadge(head, custom ? "調整済み" : baseLabel, custom ? "accent" : "");
 
         const controls = el(item, "div", { class: "char-item-controls" });
-        const followSel = el(controls, "select", {
-          class: "select",
-          "aria-label": title + "の適用元",
-        });
-        followSel.add(new Option("定義ファイルに従う", ""));
-        followSel.add(new Option("この配列の個別設定を使う", "custom"));
-        followSel.value = custom ? "custom" : "";
-        followSel.options[0].disabled = !defined;
-        followSel.onchange = () => {
-          setGroup(setting, followSel.value ? { [setting]: value } : {});
-          check();
-        };
-
-        const valSel = el(controls, "select", {
-          class: "select",
-          "aria-label": title + "の動作",
-          disabled: !custom,
-        });
-        valSel.add(new Option("有効", "true"));
-        valSel.add(new Option("無効", "false"));
-        valSel.value = value;
-        valSel.onchange = () => {
-          setGroup(setting, { [setting]: valSel.value });
-          check();
-        };
-
-        if (custom) {
-          const writeBtn = el(
-            controls,
-            "button",
-            { class: "btn btn-sm btn-subtle" },
-            report.definition.kky ? "定義ファイルに書き込む" : ".kky として別名保存…",
-          );
-          writeBtn.onclick = () =>
-            writeOptions(definitionOptions(setting, { [setting]: value }));
+        if (isEditing(setting)) {
+          const valSel = el(controls, "select", { class: "select", "aria-label": title + "の動作" });
+          valSel.add(new Option("有効", "true"));
+          valSel.add(new Option("無効", "false"));
+          valSel.value = value;
+          valSel.onchange = () => {
+            updateShift(setting, { [setting]: valSel.value });
+            check();
+          };
+          focusShiftInput(valSel);
         }
+        shiftActions(controls, setting, setting, baseLabel,
+          title, { [setting]: value }, () => title, (_key, v) => enabledLabel(v));
       }
 
       el(inner, "div", { class: "section-heading" }, "親指シフト");
@@ -7137,6 +7242,13 @@
         ["extended4", "拡張4"],
       ]);
       const thumbKeyLabel = (key) => thumbKeyLabels.get(key) ?? key;
+      const thumbTapLabels = { none: "無出力", native: "割当キー", space: "スペースキー" };
+      const thumbFields = {
+        key: ["親指キー", thumbKeyLabel],
+        mode: ["親指シフトの動作", (mode) => mode === "held" ? "保持（旧形式）" : thumbModes[mode]],
+        tap: ["単打の出力", (tap) => thumbTapLabels[tap]],
+        repeat: ["単打の反復", enabledLabel],
+      };
       const thumbKeyOptions = ["none", ...report.definition.keys].map(
         (key) => [key, thumbKeyLabel(key)],
       );
@@ -7161,22 +7273,16 @@
         const entry = report.thumb[slot];
         const value = entry.value;
         const override = get("override." + prefix + ".key", id);
-        const custom = usesIndividual(prefix + ".key", id);
+        const custom = Boolean(override);
+        const baseLabel = baseSourceLabel[report.thumbBase[slot]];
+        const editing = isEditing(prefix);
 
         makeBadge(
           titleEl,
           thumbKeyLabel(value.key),
           value.key === "none" ? "" : "accent",
         );
-        makeBadge(head, sourceLabel(entry), sourceVariant(entry));
-
-        followField(
-          body,
-          "適用元",
-          custom,
-          (choice) => setGroup(prefix, choice ? thumbValues(slot, value) : {}),
-          prefix + ".key",
-        );
+        makeBadge(head, custom ? "調整済み" : baseLabel, custom ? "accent" : "");
 
         const draft = {
           key: override || value.key,
@@ -7188,17 +7294,53 @@
             String(value.repeat ?? false),
         };
         const update = (values) =>
-          setGroup(prefix, thumbValues(slot, { ...draft, ...values }));
+          updateShift(prefix, thumbValues(slot, { ...draft, ...values }));
 
-        selectField(
+        const actions = () => {
+          const foot = el(card, "div", { class: "card-footer" });
+          shiftActions(foot, prefix, prefix + ".key", baseLabel, title, thumbValues(slot, draft),
+            (key) => thumbFields[key.split(".").at(-1)][0],
+            (key, v) => thumbFields[key.split(".").at(-1)][1](v));
+        };
+
+        if (!editing) {
+          if (!custom) {
+            const fields = thumbValues(slot, value);
+            for (const [field, [label, display]] of Object.entries(thumbFields)) {
+              const current = fields[prefix + "." + field];
+              const shown = current === undefined ? "適用なし" : display(current);
+              const { control } = settingRow(body, label);
+              const select = el(control, "select", {
+                class: "select",
+                disabled: true,
+                "aria-label": label,
+              });
+              select.add(new Option(shown, current ?? ""));
+            }
+          } else if (value.key !== "none") {
+            const summary = el(body, "dl", { class: "setting-summary-values" });
+            const fields = thumbValues(slot, value);
+            for (const [field, [label, display]] of Object.entries(thumbFields)) {
+              const setting = prefix + "." + field;
+              if (field === "key" || !Object.hasOwn(fields, setting)) continue;
+              el(summary, "dt", {}, label);
+              el(summary, "dd", {}, display(fields[setting]));
+            }
+          }
+          actions();
+          continue;
+        }
+
+        const { select: keySelect } = selectField(
           body,
           "親指キー",
           thumbKeyOptions,
           draft.key,
           (key) => update({ key }),
-        ).select.disabled = !custom;
+        );
+        focusShiftInput(keySelect);
 
-        if (!custom || draft.key !== "none") {
+        if (draft.key !== "none") {
           const { select } = selectField(
             body,
             "親指シフトの動作",
@@ -7219,44 +7361,38 @@
             legacy.hidden = true;
             select.add(legacy);
           }
-          select.disabled = !custom;
-          if (!custom || draft.mode !== "prefix") {
+          if (draft.mode !== "prefix") {
             selectField(
               body,
               "単打の出力",
-              { none: "無出力", native: "割当キー", space: "スペースキー" },
+              thumbTapLabels,
               draft.tap,
               (tap) =>
                 update({
                   tap,
                   repeat: tap === "none" ? "false" : draft.repeat,
                 }),
-            ).select.disabled = !custom;
-            if (!custom || draft.tap !== "none") {
+            );
+            if (draft.tap !== "none") {
               selectField(
                 body,
                 "単打の反復",
                 { false: "無効", true: "有効" },
                 draft.repeat,
                 (repeat) => update({ repeat }),
-              ).select.disabled = !custom;
+              );
             }
           }
         }
 
-        if (!custom) continue;
-        definitionFooter(
-          card,
-          () => writeOptions(definitionOptions(prefix, thumbValues(slot, draft))),
-          "定義ファイルへ反映",
-        );
+        actions();
       }
     }
 
     /* ==================== PAGE: STARTUP & IME ==================== */
     function drawStartupPage() {
       const { inner } = pageFrame(
-        "起動・IME",
+        "起動・IME設定",
         "IME の連携方式、起動時の状態、ログイン時の自動起動、および管理ショートカットを設定します。",
       );
 
@@ -8556,26 +8692,47 @@
     /* ==================== PAGE: ADVANCED INI ==================== */
     function drawAdvancedPage() {
       const { inner } = pageFrame(
-        "詳細設定 (INI)",
-        "設定ファイルを直接編集できます。除外設定や起動時の状態など一部項目は再起動後に反映されます。",
+        "設定詳細 (INI)",
+        "設定ファイルの内容を確認できます。通常の変更は各設定ページから行ってください。",
       );
       const card = el(inner, "section", { class: "card" });
       const head = el(card, "div", { class: "card-header" });
       const headText = el(head, "div", { class: "card-header-text" });
       el(headText, "h2", { class: "card-title" }, "settings.ini");
       el(headText, "p", { class: "card-subtitle" }, settingsPath);
+      const editButton = el(head, "button", { type: "button", class: "btn btn-sm" }, "編集");
 
       const body = el(card, "div", { class: "card-body-pad" });
+      const mode = el(body, "p", { class: "setting-hint", role: "status" }, "閲覧専用");
       const editor = el(body, "textarea", {
         class: "textarea textarea-ini",
+        readOnly: true,
         spellcheck: false,
         "aria-label": "設定ファイル",
       });
       editor.value = text;
+      editButton.onclick = () => {
+        if (
+          editor.readOnly &&
+          !confirm(
+            "INI の直接編集はメンテナンス用です。設定に不整合が生じると、桔梗が正常に動作しなくなることがあります。一部の変更は桔梗の再起動後に反映されます。\n\nリスクを理解したうえで編集を開始しますか？",
+          )
+        )
+          return;
+        editor.readOnly = !editor.readOnly;
+        editButton.textContent = editor.readOnly ? "編集" : "編集を終了";
+        mode.textContent = editor.readOnly ? "閲覧専用" : "編集中";
+        if (!editor.readOnly) editor.focus();
+      };
       editor.oninput = () => {
+        if (editor.readOnly) return;
         text = editor.value;
-        $("#save").disabled = false;
-        message("未保存の変更があります（保存時に内容を検証します）", "dirty");
+        const dirty = original !== text;
+        $("#save").disabled = !dirty;
+        message(
+          dirty ? "未保存の変更があります（保存時に内容を検証します）" : "",
+          dirty ? "dirty" : "",
+        );
       };
 
       const foot = el(card, "div", { class: "card-footer" });
@@ -8855,6 +9012,16 @@
 
     $("#save").onclick = () => {
       if (!waiting) {
+        const invalidTiming = main.querySelector(".timing-page input:invalid");
+        if (invalidTiming) {
+          invalidTiming.reportValidity();
+          return;
+        }
+        if (original === text) {
+          $("#save").disabled = true;
+          message("");
+          return;
+        }
         waiting = true;
         pending = text;
         send("save");

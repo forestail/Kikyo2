@@ -1,18 +1,5 @@
 ﻿;薙刀式v17ベスト版JIS配列横書き
 ;http://oookaworks.seesaa.net/article/519707171.html#gsc.tab=0
-;
-;桔梗推奨設定
-;	親指シフト
-;		左親指
-;			左親指シフトキー　⇒　Space
-;			連続シフト　⇒　ON
-;			単独打鍵　⇒　有効
-;			親指シフトキーリピート　⇒　ON
-;	文字キー同時打鍵シフト
-;		連続シフト　⇒　ON
-
-[機能キー]
-
 
 [英数シフト無し]
 ;JIS配列記号用
@@ -327,5 +314,6 @@ C終,"／"左,無,Cｓ,／,無,無,無,無,無,無,無
 [桔梗設定]
 character.continuous=true
 thumb.left.key=space
-thumb.left.mode=held
-thumb.left.tap=space
+thumb.left.mode=continuous
+thumb.left.repeat=true
+thumb.left.tap=native

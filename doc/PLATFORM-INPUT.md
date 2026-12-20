@@ -37,7 +37,7 @@ exclude-exe=example.exe
 exclude-title=プレビュー
 ```
 
-- `profile` は `shingeta`、`shingeta-kana`、`naginata-horizontal`、`naginata-vertical`。設定と配列を起動時に検証してからフックを設置する。
+- `profile` は `shingeta`、`shingeta-kana`、`naginata-horizontal`、`naginata-vertical`、`shingetsu`。設定と配列を起動時に検証してからフックを設置する。新月配列の組み込み登録は既定で US101 を使う。[前置・後置シフト](SHINGETSU-SHIFTS.md)
 - `ime=imm`（日本語入力時のみ）は、フォーカス先の日本語 IME が開き、ひらがな・カタカナ入力のときに変換する。フォーカス先と前面ウィンドウから IMM の状態を取得し、IME ウィンドウへの問い合わせも使う。IME が開いていて変換モードを取得できない場合は、日本語入力として扱う。IME が開いていることを確認できない場合や、英数字モードの場合はキーを透過する。
 - 「起動・IME」の「IMEへのアクセス方法」は、`ime-access=auto`（入力欄、次に前面ウィンドウ）、`ime-access=tsf`（入力欄から取得）、`ime-access=imm`（前面ウィンドウから取得）、`ime=always`（IME 状態を無視）を選べる。旧 Kikyo の TSF 選択肢も実装は IMM API を使っていたため、画面では「TSF 互換」と表示する。既存の `ime=imm` で取得方式を指定していない設定は自動を使う。保存時に常駐側へ反映する。
 - IME によってはローマ字入力でもローマ字フラグを返さない。ローマ字／かなの出力方式は選択中の定義で決めるため、IME 側の入力方式も定義に合わせる。設定ファイルの書き換えは不要。`ime=always`（常に変換）は IME 状態に関係なく選んだ定義を使う。固定方式の25 ms・5 msは比較用。

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use kikyo_core::legacy::{
     Cell, Document, FunctionTarget, KeySpec, KeyStroke, KeyboardMap, Location, Modifiers,
-    ProfileOptions, ThumbChord, ThumbMode, ThumbOption, ThumbTap, new_ax, new_jis_106, new_us_101,
-    physical_key,
+    ProfileOptions, SequentialShifts, ThumbChord, ThumbMode, ThumbOption, ThumbTap, new_ax,
+    new_jis_106, new_us_101, physical_key,
 };
 use kikyo_core::{Key, Layout, Timing};
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ pub(crate) struct Planes {
     #[serde(with = "plane_name")]
     pub name: std::sync::Arc<str>,
     pub base: Layout<Cell>,
+    #[serde(default)]
+    pub sequential: SequentialShifts,
     pub thumbs: Vec<Thumb>,
     pub timing: Timing,
     pub repeat_assigned: bool,
@@ -344,7 +346,11 @@ impl Selection {
                 std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
             Snapshot::File { path, bytes }
         };
-        let source = match self.keymap.as_deref() {
+        let keymap = self
+            .keymap
+            .as_deref()
+            .or_else(|| (self.builtin == Some(Profile::Shingetsu)).then_some("us101"));
+        let source = match keymap {
             None | Some("jis106") => source,
             Some(name @ ("us101" | "ax")) => Snapshot::Mapped {
                 source: Box::new(source),
@@ -815,6 +821,31 @@ impl Snapshot {
                 }
             }
         }
+        let sequential = document
+            .sequential_shifts(section, map, &base)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if thumbs
+            .iter()
+            .chain(&pinky_shifts)
+            .map(|thumb| thumb.key)
+            .chain(ime_keys.keys().copied())
+            .any(|key| {
+                sequential.postfix.contains_key(&key)
+                    || sequential
+                        .prefixes
+                        .iter()
+                        .any(|plane| plane.path.last() == Some(&key))
+            })
+        {
+            return Err(format!(
+                "{}: sequential shift key conflicts with a thumb, pinky or IME key",
+                path.display()
+            ));
+        }
+        if let Some(report) = report {
+            report["layout"]["prefixPlanes"] = json!(sequential.prefixes.len());
+            report["layout"]["postfixKeys"] = json!(sequential.postfix.len());
+        }
         Ok(Planes {
             active: true,
             name: document
@@ -827,6 +858,7 @@ impl Snapshot {
                 })
                 .into(),
             base,
+            sequential,
             thumbs,
             timing,
             repeat_assigned,
@@ -874,6 +906,7 @@ pub(crate) enum Profile {
     ShingetaKana,
     NaginataHorizontal,
     NaginataVertical,
+    Shingetsu,
 }
 
 impl Profile {
@@ -883,6 +916,7 @@ impl Profile {
             "shingeta-kana" => Some(Self::ShingetaKana),
             "naginata-horizontal" => Some(Self::NaginataHorizontal),
             "naginata-vertical" => Some(Self::NaginataVertical),
+            "shingetsu" => Some(Self::Shingetsu),
             _ => None,
         }
     }
@@ -893,6 +927,7 @@ impl Profile {
             Self::ShingetaKana => "新下駄配列（かな）",
             Self::NaginataHorizontal => "薙刀式 v17 横書き",
             Self::NaginataVertical => "薙刀式 v17 縦書き",
+            Self::Shingetsu => "新月配列",
         }
     }
 
@@ -902,6 +937,7 @@ impl Profile {
             Self::ShingetaKana => "新下駄配列かな.kky",
             Self::NaginataHorizontal => "薙刀式配列v17ベスト版(JIS横書き).kky",
             Self::NaginataVertical => "薙刀式配列v17ベスト版(JIS縦書き).kky",
+            Self::Shingetsu => "新月配列.kky",
         }
     }
 }
@@ -996,6 +1032,7 @@ impl Planes {
             active: false,
             name: "".into(),
             base: Layout::new(Vec::new()).expect("empty layout"),
+            sequential: SequentialShifts::default(),
             thumbs: Vec::new(),
             timing: DEFAULT_TIMING,
             repeat_assigned: false,

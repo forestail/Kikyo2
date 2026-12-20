@@ -3272,6 +3272,7 @@
       "shingeta-kana": "新下駄配列（かな）",
       "naginata-horizontal": "薙刀式 v17 横書き",
       "naginata-vertical": "薙刀式 v17 縦書き",
+      shingetsu: "新月配列",
     };
 
     const filename = (path) => (path ? path.split(/[\\/]/).pop() : "");
@@ -3484,7 +3485,10 @@
       if ("file" in r) {
         if (r.file) {
           let id = get("active-layout");
-          const keymap = r.duplicate && id ? get("keymap", id) : "";
+          const keymap = r.duplicate
+            ? get("keymap", id || undefined) || get("keymap") ||
+              (get("profile", id || undefined) === "shingetsu" ? "us101" : "")
+            : "";
           if (r.add) {
             const existing = registered();
             const ids = new Set(lines().map((line) => line.trim()));
@@ -3864,7 +3868,7 @@
       },
       {
         label: "キー置換",
-        items: ["機能キー"],
+        items: ["機能キー", "後置シフト"],
       },
     ];
 
@@ -4099,23 +4103,24 @@
       return null;
     }
 
-    function parseChordTags(line) {
+    function parseChordTags(line, open = "<", end = ">") {
       let rest = line;
       const names = [];
       while (rest.length > 0) {
-        if (!rest.startsWith("<")) return null;
-        const close = rest.indexOf(">", 1);
+        if (!rest.startsWith(open)) return null;
+        const close = rest.indexOf(end, 1);
         if (close < 0) return null;
         const key = rest.slice(1, close);
-        if (!key || key.includes("<")) return null;
-        names.push(key);
+        if (!key.trim() || key.includes(open)) return null;
+        names.push(open === "{" ? key.trim() : key);
         rest = rest.slice(close + 1).trimStart();
       }
       return names.length ? names : null;
     }
 
-    function classifyCellValue(raw) {
+    function classifyCellValue(raw, prefix = false) {
       const t = (raw || "").trim();
+      if (prefix && t === "無") return { kind: "suppress", display: "無出力" };
       if (!t || t === "無" || t.toLowerCase() === "xx") {
         return { kind: "empty", display: t === "無" ? "無" : "—" };
       }
@@ -4128,6 +4133,7 @@
     function sectionKindBadge(name) {
       const c = compactName(name);
       if (c === "機能キー") return { label: "機能キー", variant: "warning" };
+      if (c === "後置シフト") return { label: "かな変換", variant: "accent" };
       if (c === "配列") return { label: "メタデータ", variant: "" };
       if (c.startsWith("ローマ字")) return { label: "ローマ字", variant: "accent" };
       if (c.startsWith("かな")) return { label: "かな", variant: "accent" };
@@ -4136,7 +4142,7 @@
       return { label: "配列面", variant: "" };
     }
 
-    function parseLayoutTable(source) {
+    function parseLayoutTable(source, sequential = true) {
       const hasTrailingNewline = source.endsWith("\n");
       const body = source.endsWith("\r\n")
         ? source.slice(0, -2)
@@ -4174,6 +4180,8 @@
           const kind =
             compacted === "機能キー"
               ? "function_keys"
+              : sequential && compacted === "後置シフト"
+                ? "postfix"
               : compacted === "配列"
                 ? "metadata"
                 : "matrix";
@@ -4213,7 +4221,7 @@
           return;
         }
 
-        if (currentSec.kind === "function_keys") {
+        if (currentSec.kind === "function_keys" || currentSec.kind === "postfix") {
           if (trimmed === "" || trimmed.startsWith(";")) {
             currentSec.entries.push({
               lineIndex,
@@ -4222,6 +4230,12 @@
               from: "",
               to: "",
               dirty: false,
+            });
+          } else if (currentSec.kind === "postfix" && trimmed.startsWith("{")) {
+            const keys = parseChordTags(trimmed, "{", "}");
+            currentSec.entries.push({
+              lineIndex, rawLine, isHeader: true,
+              key: keys?.length === 1 ? keys[0] : "", dirty: false,
             });
           } else {
             const comma = rawLine.indexOf(",");
@@ -4245,18 +4259,19 @@
           return;
         }
 
-        if (
-          trimmed.startsWith("<") &&
-          (trimmed.endsWith(">") || !trimmed.includes(","))
-        ) {
+        const prefix = sequential && trimmed.startsWith("{") &&
+          (trimmed.endsWith("}") || !trimmed.includes(","));
+        if (prefix || (trimmed.startsWith("<") &&
+          (trimmed.endsWith(">") || !trimmed.includes(",")))) {
           flushBlanksToCurrentPlane();
-          const modifiers = parseChordTags(trimmed);
+          const modifiers = prefix ? parseChordTags(trimmed, "{", "}") : parseChordTags(trimmed);
           const planeIndex = currentSec.planes.length;
           currentSec.planes.push({
             id: currentSec.id + "-plane-" + planeIndex,
             modifiers: modifiers || [],
+            prefix,
             rawTagLine: rawLine,
-            tagError: modifiers ? null : "同時打鍵タグの書式が正しくありません: " + trimmed,
+            tagError: modifiers ? null : "シフト面の見出しが正しくありません: " + trimmed,
             lineIndex,
             rows: [],
             trailingBlanks: [],
@@ -4288,12 +4303,14 @@
         out.push(sec.rawHeader);
         if (sec.kind === "metadata") {
           for (const line of sec.lines) out.push(line);
-        } else if (sec.kind === "function_keys") {
+        } else if (sec.kind === "function_keys" || sec.kind === "postfix") {
           for (const entry of sec.entries) {
             if (entry.isBlank) {
               out.push(entry.rawLine);
             } else if (!entry.dirty) {
               out.push(entry.rawLine);
+            } else if (entry.isHeader) {
+              out.push(`{${entry.key}}`);
             } else {
               out.push(`${entry.from},${entry.to}`);
             }
@@ -4328,9 +4345,14 @@
       }));
     }
 
-    function formatPlaneLabel(modifiers) {
+    function formatPlaneLabel(modifiers, prefix = false) {
       if (!modifiers || modifiers.length === 0) return "基本面（単打）";
-      return modifiers.map((m) => `<${m}>`).join("");
+      return modifiers.map((m) => prefix ? `{${m}}` : `<${m}>`).join("");
+    }
+
+    function startsWithPrefix(plane, keys) {
+      return plane.prefix && keys.length <= plane.modifiers.length &&
+        keys.every((key, index) => key === plane.modifiers[index]);
     }
 
     function sameChordKeySet(a, b) {
@@ -4361,6 +4383,7 @@
         sec.planes.find(
           (p) =>
             p !== excludePlane &&
+            !p.prefix &&
             p.modifiers.length > 0 &&
             sameChordKeySet(p.modifiers, modifiers),
         ) || null
@@ -4385,7 +4408,7 @@
       let count = 0;
       for (const row of plane.rows) {
         for (const cell of row.cells) {
-          const cls = classifyCellValue(cell);
+          const cls = classifyCellValue(cell, plane.prefix);
           if (cls.kind !== "empty") count++;
         }
       }
@@ -4584,7 +4607,8 @@
         "aria-label": "物理キーマップの種別",
       });
       for (const [v, label] of Object.entries({
-        "": "全体設定に従う（既定: JIS106）",
+        "": "全体設定に従う（既定: " +
+          (get("profile", mapOwner) === "shingetsu" ? "US101" : "JIS106") + "）",
         jis106: "JIS 106/109 (jis106)",
         us101: "US 101/104 (us101)",
         ax: "AX (ax)",
@@ -4676,7 +4700,7 @@
           }
         };
 
-        let activeModel = parseLayoutTable(tableDraft);
+        let activeModel = parseLayoutTable(tableDraft, tableBase.kky);
         let activeTextarea = null;
         let visualScrollEl = null;
         let keyButtonMap = new Map();
@@ -4762,7 +4786,7 @@
             }
             flashElement(target);
           } else if (activeTextarea) {
-            const latestModel = parseLayoutTable(tableDraft);
+            const latestModel = parseLayoutTable(tableDraft, tableBase.kky);
             let targetLine = null;
             for (const sec of latestModel.sections) {
               if (sec.id === jumpId) {
@@ -4798,7 +4822,7 @@
 
         const addSectionByName = (secName) => {
           if (!secName) return;
-          activeModel = parseLayoutTable(tableDraft);
+          activeModel = parseLayoutTable(tableDraft, tableBase.kky);
           const normalized = compactName(secName);
           if (
             activeModel.sections.some(
@@ -4833,7 +4857,7 @@
               if (lastPlane && lastPlane.trailingBlanks.length === 0) {
                 lastPlane.trailingBlanks.push("");
               }
-            } else if (prev.kind === "function_keys") {
+            } else if (prev.kind === "function_keys" || prev.kind === "postfix") {
               const lastEntry = prev.entries[prev.entries.length - 1];
               if (!lastEntry || !lastEntry.isBlank) {
                 prev.entries.push({
@@ -4853,14 +4877,15 @@
           }
           const newIndex = activeModel.sections.length;
           const newId = "sec-" + newIndex;
-          const isFunc = normalized === "機能キー";
+          const kind = normalized === "機能キー" ? "function_keys"
+            : normalized === "後置シフト" ? "postfix" : "matrix";
           const newSection = {
             id: newId,
             name: secName,
             rawHeader: `[${secName}]`,
             lineIndex: -1,
-            kind: isFunc ? "function_keys" : "matrix",
-            planes: isFunc
+            kind,
+            planes: kind !== "matrix"
               ? []
               : [
                   {
@@ -4878,7 +4903,7 @@
           activeModel.sections.push(newSection);
           activeModel.hasTrailingNewline = true;
           commitModel();
-          if (!isFunc && tableEditorMode === "visual") {
+          if (kind === "matrix" && tableEditorMode === "visual") {
             selectedCellKey = {
               secIndex: newIndex,
               planeIndex: 0,
@@ -4895,7 +4920,7 @@
 
         const renderToolbar = () => {
           toolbar.replaceChildren();
-          const model = parseLayoutTable(tableDraft);
+          const model = parseLayoutTable(tableDraft, tableBase.kky);
           const existingSet = new Set(
             model.sections.map((s) => compactName(s.name)),
           );
@@ -4917,7 +4942,7 @@
             for (const sec of model.sections) {
               const secLabel =
                 sec.kind === "matrix" && sec.planes.length > 1
-                  ? `[${sec.name}]（同時打鍵 ${sec.planes.length - 1} 面）`
+                  ? `[${sec.name}]（シフト面 ${sec.planes.length - 1} 件）`
                   : `[${sec.name}]`;
               jumpSel.add(new Option(secLabel, sec.id));
               if (sec.kind === "matrix" && sec.planes.length > 1) {
@@ -4925,7 +4950,7 @@
                   const p = sec.planes[pi];
                   const tag =
                     p.modifiers.length > 0
-                      ? formatPlaneLabel(p.modifiers)
+                      ? formatPlaneLabel(p.modifiers, p.prefix)
                       : (p.rawTagLine || "").trim();
                   jumpSel.add(
                     new Option(`　└ ${tag}（${countAssignedCells(p)} 件）`, p.id),
@@ -4951,6 +4976,7 @@
           for (const group of LAYOUT_SECTION_GROUPS) {
             const optgroup = el(addSel, "optgroup", { label: group.label });
             for (const item of group.items) {
+              if (item === "後置シフト" && !tableBase.kky) continue;
               const exists = existingSet.has(compactName(item));
               const opt = new Option(
                 exists ? `[${item}]（追加済み）` : `[${item}]`,
@@ -5004,6 +5030,18 @@
           }
         };
 
+        const shiftAt = (sec, plane, key) => {
+          if (!key || (plane.rawTagLine !== null && !plane.prefix)) return null;
+          const path = [...plane.modifiers, key];
+          const child = sec.planes.find((other) => startsWithPrefix(other, path) &&
+            other.modifiers.length === path.length);
+          if (child) return { label: "前置", detail: formatPlaneLabel(path, true), target: child.id };
+          if (plane.prefix || !["ローマ字シフト無し", "かなシフト無し"].includes(compactName(sec.name))) return null;
+          const postfix = activeModel.sections.find((other) => other.kind === "postfix" &&
+            other.entries.some((entry) => entry.isHeader && entry.key === key));
+          return postfix ? { label: "後置", detail: formatPlaneLabel([key], true), target: postfix.id } : null;
+        };
+
         const updateKeyButtonVisual = (secIndex, planeIndex, row, col) => {
           const btn = keyButtonMap.get(cellKeyStr(secIndex, planeIndex, row, col));
           const sec = activeModel.sections[secIndex];
@@ -5013,16 +5051,18 @@
           const rawVal =
             dataRow && col < dataRow.cells.length ? dataRow.cells[col] : "";
           const phys = guide.rows[row]?.[col] || null;
-          const isChordMod = Boolean(phys && plane.modifiers.includes(phys.name));
-          const info = classifyCellValue(rawVal);
+          const isChordMod = Boolean(!plane.prefix && phys && plane.modifiers.includes(phys.name));
+          const info = classifyCellValue(rawVal, plane.prefix);
+          const shift = shiftAt(sec, plane, phys?.name);
 
-          btn.classList.toggle("is-empty", info.kind === "empty" && !isChordMod);
+          btn.classList.toggle("is-empty", info.kind === "empty" && !isChordMod && !shift);
           btn.classList.toggle("is-suppress", info.kind === "suppress");
           btn.classList.toggle("is-chord-mod", isChordMod);
 
           const valEl = btn.querySelector(".kgrid-val");
           if (valEl) {
-            const textVal = isChordMod && info.kind === "empty" ? "同時" : info.display;
+            const textVal = !rawVal.trim() && shift ? shift.label
+              : isChordMod && info.kind === "empty" ? "同時" : info.display;
             valEl.textContent = textVal;
             valEl.classList.remove("is-len-md", "is-len-lg");
             if (info.kind === "assigned") {
@@ -5033,7 +5073,7 @@
           const physLabel = phys
             ? `${phys.label} (${phys.name})`
             : `範囲外 行${row + 1}・列${col + 1}`;
-          btn.title = `${physLabel}\n定義: ${rawVal.trim() === "" ? "（空欄 / 透過）" : rawVal}`;
+          btn.title = `${physLabel}\n定義: ${rawVal.trim() || shift?.detail || "（空欄 / 透過）"}`;
 
           const badge = planeCountBadgeMap.get(`${secIndex}:${planeIndex}`);
           if (badge) {
@@ -5087,6 +5127,7 @@
           const dataRow = plane.rows[row];
           const currentVal =
             dataRow && col < dataRow.cells.length ? dataRow.cells[col] : "";
+          const shift = shiftAt(sec, plane, phys?.name);
 
           const meta = el(bar, "div", { class: "kedit-bar-meta" });
           el(
@@ -5097,13 +5138,17 @@
           );
           const ctxParts = [
             `[${sec.name}]`,
-            plane.modifiers.length ? formatPlaneLabel(plane.modifiers) : "基本面",
+            plane.modifiers.length ? formatPlaneLabel(plane.modifiers, plane.prefix) : "基本面",
             `行${row + 1}・列${col + 1}`,
           ];
           if (!phys) ctxParts.push("キーマップ範囲外");
           el(meta, "span", { class: "kedit-ctx-text" }, ctxParts.join("  /  "));
 
           const controls = el(bar, "div", { class: "kedit-bar-controls" });
+          if (shift) {
+            el(controls, "button", { type: "button", class: "btn btn-sm btn-subtle" },
+              `${shift.label}シフト ${shift.detail} を開く`).onclick = () => jumpToTarget(shift.target);
+          }
           const input = el(controls, "input", {
             type: "text",
             class: "input kedit-input",
@@ -5116,7 +5161,9 @@
           const errorBox = el(bar, "div", { class: "kedit-error", hidden: true });
 
           const applyVal = (nextVal) => {
-            const err = validateCellInput(nextVal);
+            const err = shift && nextVal.trim()
+              ? "シフトに使うキーの出力欄は空欄にしてください。"
+              : validateCellInput(nextVal);
             if (err) {
               input.classList.add("is-invalid");
               errorBox.textContent = err;
@@ -5379,13 +5426,125 @@
           renderEditBar(Boolean(opts.focusInput));
         };
 
+        const renderPostfixTables = (container, sec) => {
+          const groups = [];
+          let group = null;
+          for (const entry of sec.entries) {
+            if (entry.isHeader || !group) {
+              group = { header: entry.isHeader ? entry : null, entries: [] };
+              groups.push(group);
+            }
+            group.entries.push(entry);
+          }
+
+          const addRule = (index) => {
+            sec.entries.splice(index, 0, {
+              rawLine: "", from: "", to: "", dirty: true,
+            });
+            commitModel();
+            renderEditorAll();
+          };
+
+          for (const { header, entries } of groups) {
+            const rules = entries.filter((entry) => !entry.isBlank && !entry.isHeader);
+            if (!header && !rules.length) continue;
+            const card = el(container, "div", { class: "kplane" });
+            const head = el(card, "div", { class: "kplane-head" });
+            const actions = el(head, "div", { class: "kplane-head-left" });
+            if (header) {
+              const label = el(actions, "label", { class: "kplane-base-label" }, "後置キー ");
+              const keySelect = el(label, "select", {
+                class: "select", "aria-label": "後置シフトキー",
+              });
+              if (!guide.keyNames.includes(header.key)) {
+                keySelect.add(new Option(header.key || "キーを選択…", header.key));
+              }
+              for (const key of guide.keyNames) {
+                const option = new Option(formatPlaneLabel([key], true), key);
+                option.disabled = sec.entries.some((other) =>
+                  other !== header && other.isHeader && other.key === key);
+                keySelect.add(option);
+              }
+              keySelect.value = header.key;
+              keySelect.onchange = () => {
+                header.key = keySelect.value;
+                header.dirty = true;
+                commitModel();
+                renderEditorAll();
+              };
+              el(head, "button", { type: "button", class: "btn btn-sm btn-danger" },
+                "変換表を削除").onclick = () => {
+                if (!confirm(`${formatPlaneLabel([header.key], true)} の変換表を削除しますか？`)) return;
+                sec.entries = sec.entries.filter((entry) => !entries.includes(entry));
+                commitModel();
+                renderEditorAll();
+              };
+            } else {
+              el(head, "span", { class: "kplane-error" }, "後置キーの見出しがありません");
+            }
+
+            const list = el(card, "div", { class: "fkey-list" });
+            for (const entry of rules) {
+              const row = el(list, "div", { class: "fkey-row" });
+              const editKana = (field, label) => {
+                const input = el(row, "input", {
+                  type: "text", class: "input", value: entry[field],
+                  "aria-label": label, placeholder: label, spellcheck: false,
+                });
+                input.oninput = () => {
+                  entry[field] = input.value.trim();
+                  entry.dirty = true;
+                  input.classList.toggle("is-invalid", !/^[\u3041-\u3096]$/.test(entry[field]));
+                  commitModel();
+                };
+              };
+              editKana("from", "変換元のかな");
+              el(row, "span", { class: "fkey-arrow" }, "→");
+              editKana("to", "変換先のかな");
+              el(row, "button", { type: "button", class: "btn btn-sm btn-danger" },
+                "削除").onclick = () => {
+                sec.entries.splice(sec.entries.indexOf(entry), 1);
+                commitModel();
+                renderEditorAll();
+              };
+            }
+            if (header) {
+              el(card, "button", { type: "button", class: "btn btn-sm btn-subtle" },
+                "＋ 変換を追加").onclick = () =>
+                  addRule(sec.entries.indexOf(rules.at(-1) || header) + 1);
+            }
+          }
+
+          const controls = el(container, "div", { class: "kplane-head-left" });
+          const label = el(controls, "label", { class: "kplane-base-label" }, "追加する後置キー ");
+          const keySelect = el(label, "select", { class: "select", "aria-label": "追加する後置キー" });
+          keySelect.add(new Option("キーを選択…", ""));
+          for (const key of guide.keyNames) {
+            if (!sec.entries.some((entry) => entry.isHeader && entry.key === key)) {
+              keySelect.add(new Option(formatPlaneLabel([key], true), key));
+            }
+          }
+          const add = el(controls, "button", {
+            type: "button", class: "btn btn-sm btn-subtle", disabled: true,
+          }, "＋ 変換表を追加");
+          keySelect.onchange = () => { add.disabled = !keySelect.value; };
+          add.onclick = () => {
+            if (!keySelect.value) return;
+            if (sec.entries.length && !sec.entries.at(-1).isBlank) {
+              sec.entries.push({ isBlank: true, rawLine: "" });
+            }
+            sec.entries.push({ isHeader: true, key: keySelect.value, dirty: true });
+            addRule(sec.entries.length);
+          };
+        };
+
         const renderVisualEditor = () => {
           editorHost.replaceChildren();
           activeTextarea = null;
           keyButtonMap = new Map();
           planeCountBadgeMap = new Map();
           cellNavOrder = [];
-          activeModel = parseLayoutTable(tableDraft);
+          activeModel = parseLayoutTable(tableDraft, tableBase.kky);
 
           // Ensure datalists for function keys exist inside editorHost
           const srcList = el(editorHost, "datalist", { id: "kikyo-fkey-sources" });
@@ -5427,7 +5586,10 @@
             const badgeInfo = sectionKindBadge(sec.name);
             makeBadge(secHeadLeft, badgeInfo.label, badgeInfo.variant);
             if (sec.kind === "matrix" && sec.planes.length > 1) {
-              makeBadge(secHeadLeft, `同時打鍵 ${sec.planes.length - 1} 面`);
+              const prefixes = sec.planes.filter((plane) => plane.prefix).length;
+              const chords = sec.planes.length - 1 - prefixes;
+              if (chords) makeBadge(secHeadLeft, `同時打鍵 ${chords} 面`);
+              if (prefixes) makeBadge(secHeadLeft, `前置シフト ${prefixes} 面`);
             }
 
             const secActions = el(secHead, "div", { class: "ksec-head-actions" });
@@ -5443,10 +5605,12 @@
                 onUpdate,
                 onSubmit,
                 onCancel,
+                ordered = false,
               },
             ) => {
               container.replaceChildren();
-              el(container, "span", { class: "table-toolbar-label" }, "同時打鍵キー:");
+              el(container, "span", { class: "table-toolbar-label" },
+                ordered ? "前置キー（押す順）" : "同時打鍵キー:");
               const tagsWrap = el(container, "div", {
                 class: "chord-adder-tags",
               });
@@ -5462,7 +5626,7 @@
                   const tag = el(tagsWrap, "span", {
                     class: "chord-adder-tag",
                   });
-                  el(tag, "span", {}, `<${mod}>`);
+                  el(tag, "span", {}, formatPlaneLabel([mod], ordered));
                   const rm = el(
                     tag,
                     "button",
@@ -5478,19 +5642,20 @@
 
               const keySel = el(container, "select", {
                 class: "select",
-                "aria-label": "同時打鍵に追加するキー",
+                "aria-label": ordered ? "前置シフトに追加するキー" : "同時打鍵に追加するキー",
               });
               keySel.add(new Option("キーを選択…", ""));
               for (const name of guide.keyNames) {
-                if (mods.includes(name)) continue;
+                if (!ordered && mods.includes(name)) continue;
+                const tag = formatPlaneLabel([name], ordered);
                 const label =
                   name.length === 1 && name >= "a" && name <= "z"
-                    ? `${name.toUpperCase()} (<${name}>)`
-                    : `<${name}>`;
+                    ? `${name.toUpperCase()} (${tag})`
+                    : tag;
                 keySel.add(new Option(label, name));
               }
               keySel.onchange = () => {
-                if (keySel.value && !mods.includes(keySel.value)) {
+                if (keySel.value && (ordered || !mods.includes(keySel.value))) {
                   mods.push(keySel.value);
                   onUpdate();
                 }
@@ -5516,6 +5681,22 @@
               ).onclick = () => onCancel();
             };
 
+            const canAddPrefix = tableBase.kky &&
+              ["ローマ字シフト無し", "かなシフト無し"].includes(compactName(sec.name));
+            const validatePrefixPaths = (paths) => {
+              if (paths.some((path, index) =>
+                paths.slice(0, index).some((other) => sameExactModifiers(other, path)))) {
+                message("同じ前置シフト面がすでにあります。", "error");
+                return false;
+              }
+              if (paths.some((path) => path.length > 1 && !paths.some((other) =>
+                sameExactModifiers(other, path.slice(0, -1))))) {
+                message("先に親の前置シフト面を用意してください。", "error");
+                return false;
+              }
+              return true;
+            };
+
             if (sec.kind === "matrix") {
               const toggleChordBtn = el(
                 secActions,
@@ -5529,9 +5710,11 @@
                 hidden: true,
               });
               let chosenMods = [];
+              let addingPrefix = false;
 
               const renderChordAdder = () => {
                 renderChordKeyBar(chordAdderEl, chosenMods, {
+                  ordered: addingPrefix,
                   submitLabel: "面を追加",
                   cancelLabel: "閉じる",
                   isSubmitDisabled: () => chosenMods.length === 0,
@@ -5541,7 +5724,11 @@
                   },
                   onSubmit: () => {
                     if (!chosenMods.length) return;
-                    const dup = findDuplicateChordPlane(sec, chosenMods);
+                    if (addingPrefix && !validatePrefixPaths([
+                      ...sec.planes.filter((plane) => plane.prefix).map((plane) => plane.modifiers),
+                      chosenMods,
+                    ])) return;
+                    const dup = addingPrefix ? null : findDuplicateChordPlane(sec, chosenMods);
                     if (dup) {
                       const errMsg = formatDuplicatePlaneMessage(
                         sec.name,
@@ -5559,10 +5746,11 @@
                     }
                     const newPlaneIndex = sec.planes.length;
                     const newPlaneId = `${sec.id}-plane-${newPlaneIndex}`;
-                    const tagText = formatPlaneLabel(chosenMods);
+                    const tagText = formatPlaneLabel(chosenMods, addingPrefix);
                     sec.planes.push({
                       id: newPlaneId,
                       modifiers: chosenMods.slice(),
+                      prefix: addingPrefix,
                       rawTagLine: tagText,
                       lineIndex: -1,
                       rows: makeEmptyMatrixRows(guide),
@@ -5578,20 +5766,27 @@
                     pendingJumpTarget = newPlaneId;
                     renderEditorAll();
                     message(
-                      `[${sec.name}] に同時打鍵面 ${tagText} を追加しました`,
+                      `[${sec.name}] に ${tagText} を追加しました`,
                       "dirty",
                     );
                   },
                 });
               };
 
-              toggleChordBtn.onclick = () => {
-                chordAdderEl.hidden = !chordAdderEl.hidden;
+              const toggleAdder = (prefix) => {
+                chordAdderEl.hidden = !chordAdderEl.hidden && addingPrefix === prefix;
+                addingPrefix = prefix;
                 if (!chordAdderEl.hidden) {
                   chosenMods = [];
                   renderChordAdder();
                 }
               };
+              toggleChordBtn.onclick = () => toggleAdder(false);
+              if (canAddPrefix) {
+                el(secActions, "button", {
+                  type: "button", class: "btn btn-sm btn-subtle",
+                }, "＋ 前置シフト面").onclick = () => toggleAdder(true);
+              }
             }
 
             el(
@@ -5701,6 +5896,8 @@
                 commitModel();
                 renderEditorAll();
               };
+            } else if (sec.kind === "postfix") {
+              renderPostfixTables(secBody, sec);
             } else if (sec.kind === "metadata") {
               const metaArea = el(secBody, "textarea", {
                 class: "textarea kmeta-textarea",
@@ -5726,14 +5923,14 @@
                 } else {
                   const tagStr =
                     plane.modifiers.length > 0
-                      ? formatPlaneLabel(plane.modifiers)
+                      ? formatPlaneLabel(plane.modifiers, plane.prefix)
                       : (plane.rawTagLine || "").trim();
                   el(pHeadLeft, "span", { class: "kplane-tag" }, tagStr);
                   el(
                     pHeadLeft,
                     "span",
                     { class: "setting-hint", style: { marginTop: "0" } },
-                    `${plane.modifiers.length + 1} 打鍵同時押し面`,
+                    plane.prefix ? "前置シフト面" : `${plane.modifiers.length + 1} 打鍵同時押し面`,
                   );
                 }
                 const countBadge = makeBadge(
@@ -5770,6 +5967,7 @@
 
                   const renderPlaneChordEditor = () => {
                     renderChordKeyBar(chordEditorEl, editedMods, {
+                      ordered: plane.prefix,
                       submitLabel: "変更を適用",
                       cancelLabel: "キャンセル",
                       isSubmitDisabled: () =>
@@ -5780,7 +5978,7 @@
                       onCancel: closeChordEditor,
                       onSubmit: () => {
                         if (!editedMods.length) return;
-                        const dup = findDuplicateChordPlane(
+                        const dup = !plane.prefix && findDuplicateChordPlane(
                           sec,
                           editedMods,
                           plane,
@@ -5798,9 +5996,25 @@
                         }
                         const prevLabel =
                           plane.modifiers.length > 0
-                            ? formatPlaneLabel(plane.modifiers)
+                            ? formatPlaneLabel(plane.modifiers, plane.prefix)
                             : (plane.rawTagLine || "").trim();
-                        const nextLabel = formatPlaneLabel(editedMods);
+                        const nextLabel = formatPlaneLabel(editedMods, plane.prefix);
+                        if (plane.prefix) {
+                          const oldPath = plane.modifiers;
+                          const changes = sec.planes.filter((other) => other.prefix).map((other) => [
+                            other,
+                            other === plane || (oldPath.length && startsWithPrefix(other, oldPath))
+                              ? [...editedMods, ...other.modifiers.slice(oldPath.length)]
+                              : other.modifiers,
+                          ]);
+                          if (!validatePrefixPaths(changes.map(([, path]) => path))) return;
+                          for (const [other, path] of changes) {
+                            if (!sameExactModifiers(other.modifiers, path)) {
+                              other.modifiers = path;
+                              other.rawTagLine = formatPlaneLabel(path, true);
+                            }
+                          }
+                        }
                         plane.modifiers = editedMods.slice();
                         plane.rawTagLine = nextLabel;
                         plane.tagError = null;
@@ -5810,7 +6024,7 @@
                         commitModel();
                         renderEditorAll();
                         message(
-                          `[${sec.name}] の同時打鍵面を ${prevLabel} から ${nextLabel} に変更しました`,
+                          `[${sec.name}] の ${prevLabel} を ${nextLabel} に変更しました`,
                           "dirty",
                         );
                       },
@@ -5841,18 +6055,21 @@
                   ).onclick = () => {
                     const label =
                       plane.modifiers.length > 0
-                        ? formatPlaneLabel(plane.modifiers)
+                        ? formatPlaneLabel(plane.modifiers, plane.prefix)
                         : (plane.rawTagLine || "").trim();
-                    if (!confirm(`[${sec.name}] の同時打鍵面 ${label} を削除しますか？`))
+                    const descendants = plane.prefix && plane.modifiers.length
+                      ? sec.planes.filter((other) => other !== plane && startsWithPrefix(other, plane.modifiers))
+                      : [];
+                    const suffix = descendants.length ? `と子の前置シフト面 ${descendants.length} 件` : "";
+                    if (!confirm(`[${sec.name}] の ${label} ${suffix}を削除しますか？`))
                       return;
                     animateRemoveElement(planeBox, 14, () => {
-                      const curIdx = sec.planes.indexOf(plane);
-                      if (curIdx > 0) sec.planes.splice(curIdx, 1);
+                      sec.planes = sec.planes.filter((other) => other !== plane && !descendants.includes(other));
                       selectedCellKey = null;
                       commitModel();
                       renderEditorAll();
                       message(
-                        `[${sec.name}] の同時打鍵面 ${label} を削除しました`,
+                        `[${sec.name}] の ${label} を削除しました`,
                         "dirty",
                       );
                     });
@@ -5911,9 +6128,10 @@
                     const rawVal =
                       dataRow && c < dataRow.cells.length ? dataRow.cells[c] : "";
                     const isChordMod = Boolean(
-                      phys && plane.modifiers.includes(phys.name),
+                      !plane.prefix && phys && plane.modifiers.includes(phys.name),
                     );
-                    const info = classifyCellValue(rawVal);
+                    const info = classifyCellValue(rawVal, plane.prefix);
+                    const shift = shiftAt(sec, plane, phys?.name);
                     const isSelected = Boolean(
                       selectedCellKey &&
                         selectedCellKey.secIndex === secIndex &&
@@ -5929,7 +6147,7 @@
 
                     const keyClasses = [
                       "kgrid-key",
-                      info.kind === "empty" && !isChordMod ? "is-empty" : "",
+                      info.kind === "empty" && !isChordMod && !shift ? "is-empty" : "",
                       info.kind === "suppress" ? "is-suppress" : "",
                       isChordMod ? "is-chord-mod" : "",
                       !phys ? "is-unmapped" : "",
@@ -5945,8 +6163,8 @@
                     const keyBtn = el(wrap, "button", {
                       type: "button",
                       class: keyClasses,
-                      title: `${physLabel}\n定義: ${rawVal.trim() === "" ? "（空欄 / 透過）" : rawVal}`,
-                      "aria-label": `${phys ? phys.label : `行${r + 1}列${c + 1}`}: ${rawVal || "未割当"}`,
+                      title: `${physLabel}\n定義: ${rawVal.trim() || shift?.detail || "（空欄 / 透過）"}`,
+                      "aria-label": `${phys ? phys.label : `行${r + 1}列${c + 1}`}: ${rawVal || shift?.label || "未割当"}`,
                     });
 
                     el(
@@ -5957,10 +6175,13 @@
                     );
                     if (isChordMod) {
                       el(keyBtn, "span", { class: "kgrid-mod-pill" }, "同時");
+                    } else if (shift && rawVal.trim()) {
+                      el(keyBtn, "span", { class: "kgrid-mod-pill" }, shift.label);
                     }
 
                     const displayText =
-                      isChordMod && info.kind === "empty" ? "同時" : info.display;
+                      !rawVal.trim() && shift ? shift.label
+                        : isChordMod && info.kind === "empty" ? "同時" : info.display;
                     let valCls = "kgrid-val";
                     if (info.kind === "assigned") {
                       if (displayText.length >= 6) valCls += " is-len-lg";
@@ -6023,7 +6244,8 @@
               .filter(
                 (t) =>
                   (t.startsWith("[") && t.endsWith("]")) ||
-                  (t.startsWith("<") && (t.endsWith(">") || !t.includes(","))),
+                  (t.startsWith("<") && (t.endsWith(">") || !t.includes(","))) ||
+                  (t.startsWith("{") && (t.endsWith("}") || !t.includes(","))),
               )
               .join("\n");
           lastToolbarSignature = toolbarSignature(tableDraft);

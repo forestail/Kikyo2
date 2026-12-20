@@ -265,6 +265,7 @@ pub struct LocatedCell {
 #[derive(Debug, Default)]
 pub struct Plane {
     pub modifiers: Vec<String>,
+    prefix: Vec<Key>,
     pub header: Option<Location>,
     pub cells: Vec<LocatedCell>,
 }
@@ -299,6 +300,36 @@ pub struct Document {
     pub function_swaps: Vec<FunctionSwap>,
     pub metadata: Vec<String>,
     pub profile: ProfileOptions,
+    postfix: BTreeMap<Key, BTreeMap<char, char>>,
+    postfix_locations: BTreeMap<Key, Location>,
+}
+
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct SequentialShifts {
+    pub prefixes: Vec<PrefixPlane>,
+    pub postfix: BTreeMap<Key, BTreeMap<char, char>>,
+    pub kana: BTreeMap<char, Vec<KeyStroke>>,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct PrefixPlane {
+    pub path: Vec<Key>,
+    pub cells: BTreeMap<Key, Cell>,
+}
+
+fn prefix_keys(line: &str, map: &KeyboardMap, at: Location) -> Result<Vec<Key>, ReadError> {
+    let invalid = || error(at.line, at.column, "invalid sequential shift key header");
+    let mut rest = line;
+    let mut keys = Vec::new();
+    while !rest.is_empty() {
+        let (name, tail) = rest
+            .strip_prefix('{')
+            .and_then(|s| s.split_once('}'))
+            .ok_or_else(invalid)?;
+        keys.push(map.key_named(name.trim()).ok_or_else(invalid)?);
+        rest = tail.trim_start();
+    }
+    Ok(keys)
 }
 
 pub(super) fn compact(text: &str) -> String {
@@ -437,6 +468,7 @@ impl Document {
         let mut directives = profile::Directives::default();
         let mut section = None;
         let mut row = 0;
+        let mut postfix_key = None;
         for (index, raw) in content.lines().enumerate() {
             let line = raw.trim();
             let line_no = index + 1;
@@ -495,6 +527,44 @@ impl Document {
                 continue;
             };
             match compact(&current.name).as_str() {
+                "後置シフト" if kky => {
+                    if line.starts_with('{') {
+                        let keys = prefix_keys(line, map, at)?;
+                        let [key] = keys.as_slice() else {
+                            return Err(error(line_no, column, "expected one postfix key"));
+                        };
+                        if doc.postfix_locations.insert(*key, at).is_some() {
+                            return Err(error(line_no, column, "duplicate postfix key"));
+                        }
+                        doc.postfix.insert(*key, BTreeMap::new());
+                        postfix_key = Some(*key);
+                    } else {
+                        let key = postfix_key
+                            .ok_or_else(|| error(line_no, column, "missing postfix key header"))?;
+                        let kana = |s: &str| {
+                            let mut chars = s.trim().chars();
+                            chars.next().filter(|c| {
+                                matches!(c, '\u{3041}'..='\u{3096}') && chars.next().is_none()
+                            })
+                        };
+                        let (from, to) = line
+                            .split_once(',')
+                            .and_then(|(a, b)| Some((kana(a)?, kana(b)?)))
+                            .ok_or_else(|| {
+                                error(line_no, column, "expected two single hiragana characters")
+                            })?;
+                        if doc
+                            .postfix
+                            .get_mut(&key)
+                            .unwrap()
+                            .insert(from, to)
+                            .is_some()
+                        {
+                            return Err(error(line_no, column, "duplicate postfix source kana"));
+                        }
+                    }
+                    continue;
+                }
                 "配列" => {
                     doc.metadata.push(line.to_owned());
                     continue;
@@ -530,6 +600,19 @@ impl Document {
                 }
                 _ => {}
             }
+            if kky && line.starts_with('{') && (line.ends_with('}') || !line.contains(',')) {
+                let prefix = prefix_keys(line, map, at)?;
+                if current.planes.iter().any(|plane| plane.prefix == prefix) {
+                    return Err(error(line_no, column, "duplicate prefix plane"));
+                }
+                current.planes.push(Plane {
+                    prefix,
+                    header: Some(at),
+                    ..Plane::default()
+                });
+                row = 0;
+                continue;
+            }
             if line.starts_with('<') && (line.ends_with('>') || !line.contains(',')) {
                 let modifiers =
                     tags(line).ok_or_else(|| error(line_no, column, "malformed chord tag"))?;
@@ -544,6 +627,7 @@ impl Document {
                     modifiers,
                     header: Some(at),
                     cells: Vec::new(),
+                    prefix: Vec::new(),
                 });
                 row = 0;
                 continue;
@@ -560,6 +644,7 @@ impl Document {
                 );
                 let mode = token::parse_mode_for_section_name(&current.name);
                 let value = match token::parse_token_with_mode(raw_cell.trim(), mode, map) {
+                    Token::None if !plane.prefix.is_empty() && raw_cell.trim() == "無" => Cell::Suppress,
                     Token::None => Cell::Transparent,
                     Token::KeySequence(seq) if seq.iter().all(|stroke| {
                         matches!(&stroke.key, KeySpec::DirectString(s) if s.is_empty())
@@ -599,6 +684,9 @@ impl Document {
         let mut locations = Vec::new();
         let mut unmapped = Vec::new();
         for plane in &section.planes {
+            if !plane.prefix.is_empty() {
+                continue;
+            }
             let mut modifiers = Vec::new();
             for name in &plane.modifiers {
                 let at = plane.header.unwrap();
@@ -652,6 +740,90 @@ impl Document {
             locations,
             unmapped,
         })
+    }
+
+    pub fn sequential_shifts(
+        &self,
+        name: &str,
+        map: &KeyboardMap,
+        base: &Layout<Cell>,
+    ) -> Result<SequentialShifts, ReadError> {
+        let mut result = SequentialShifts {
+            postfix: self.postfix.clone(),
+            ..SequentialShifts::default()
+        };
+        for section in &self.sections {
+            for plane in section
+                .planes
+                .iter()
+                .filter(|plane| !plane.prefix.is_empty())
+            {
+                let at = plane.header.unwrap();
+                let fail = |message| error(at.line, at.column, message);
+                if compact(&section.name) != compact(name) {
+                    return Err(fail("prefix plane must be in the active base section"));
+                }
+                let (key, parent) = plane.prefix.split_last().unwrap();
+                if parent.is_empty() {
+                    if base
+                        .legacy_definitions()
+                        .any(|definition| definition.keys.contains(key))
+                        || result.postfix.contains_key(key)
+                    {
+                        return Err(fail("prefix key conflicts with a base assignment"));
+                    }
+                } else {
+                    let parent_plane = section
+                        .planes
+                        .iter()
+                        .find(|candidate| candidate.prefix == parent)
+                        .ok_or_else(|| fail("missing parent prefix plane"))?;
+                    if parent_plane.cells.iter().any(|cell| {
+                        cell.value != Cell::Transparent && map.key_at(cell.position) == Some(*key)
+                    }) {
+                        return Err(fail("prefix key conflicts with a parent plane assignment"));
+                    }
+                }
+                result.prefixes.push(PrefixPlane {
+                    path: plane.prefix.clone(),
+                    cells: plane
+                        .cells
+                        .iter()
+                        .filter(|cell| cell.value != Cell::Transparent)
+                        .filter_map(|cell| Some((map.key_at(cell.position)?, cell.value.clone())))
+                        .collect(),
+                });
+            }
+        }
+        for (&key, table) in &result.postfix {
+            let at = self.postfix_locations[&key];
+            if table.is_empty()
+                || base
+                    .legacy_definitions()
+                    .any(|definition| definition.keys.contains(&key))
+            {
+                return Err(error(
+                    at.line,
+                    at.column,
+                    "empty or conflicting postfix table",
+                ));
+            }
+            for kana in table.keys().chain(table.values()) {
+                if let Token::KeySequence(strokes) = token::parse_token_with_mode(
+                    &kana.to_string(),
+                    token::parse_mode_for_section_name(name),
+                    map,
+                ) && strokes.iter().all(|stroke| {
+                    matches!(stroke.key, KeySpec::Scancode(..))
+                        || matches!(stroke.key, KeySpec::Char(c) if c.is_ascii_alphabetic())
+                }) {
+                    result.kana.insert(*kana, strokes);
+                } else {
+                    return Err(error(at.line, at.column, "unsupported postfix kana"));
+                }
+            }
+        }
+        Ok(result)
     }
 }
 

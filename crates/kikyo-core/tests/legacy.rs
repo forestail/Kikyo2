@@ -37,7 +37,7 @@ fn all_distributed_layouts_and_maps_are_readable() {
         }
         count += 1;
     }
-    assert_eq!(count, 14);
+    assert_eq!(count, 15);
     for (filename, builtin) in [
         ("jis106_sample.txt", new_jis_106()),
         ("us101_sample.txt", new_us_101()),

@@ -1,5 +1,7 @@
 # 旧 Kikyo 機能対応表
 
+新月配列向けに順次前置と後置置換を追加した。構文、互換条件、Windows・macOS の検証範囲は [新月配列の前置・後置シフト](SHINGETSU-SHIFTS.md) を参照。
+
 比較基準は Kikyo のコミット 68d16ee。下表は旧版相当の範囲と受け入れ条件。OS 固有 API の名前は、各 OS の同等の操作として確認する。旧版の [README](../../Kikyo/README.md)、[利用者マニュアル](../../Kikyo/manual.md)、[打鍵仕様](../../Kikyo/chord_specs.md)、[設定・統計の実装](../../Kikyo/crates/kikyo-ui-tauri/src-tauri/src/lib.rs) を参照。
 
 | 領域 | 旧版相当の範囲 | 受け入れ確認 |

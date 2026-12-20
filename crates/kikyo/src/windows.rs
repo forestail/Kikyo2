@@ -274,6 +274,7 @@ struct Runtime {
     native_shift_letters: BTreeSet<Key>,
     out: Vec<Output>,
     batches_in_flight: usize,
+    pointer_hook_available: bool,
 }
 
 impl Runtime {
@@ -301,6 +302,7 @@ impl Runtime {
             native_shift_letters: BTreeSet::new(),
             out: Vec::new(),
             batches_in_flight: 0,
+            pointer_hook_available: true,
         }
     }
 
@@ -408,6 +410,17 @@ impl Runtime {
         self.virtual_thumbs.clone_from(&planes.virtual_thumbs);
         self.context.generation = self.context.generation.wrapping_add(1);
         self.typing.replace(planes);
+        if !self.pointer_hook_available {
+            self.typing.disable_postfix();
+        }
+    }
+
+    fn invalidate_sequential_input(&mut self) {
+        if self.typing.has_sequential_shifts() {
+            self.out.clear();
+            self.typing.cancel_layers();
+            self.context.generation = self.context.generation.wrapping_add(1);
+        }
     }
 
     fn keyboard(&mut self, event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
@@ -425,6 +438,9 @@ impl Runtime {
             scan = mapped as u16 & 0xff;
             extended |= mapped & 0xff00 == 0xe000;
             if scan == 0 {
+                if !up {
+                    self.invalidate_sequential_input();
+                }
                 return false;
             }
         }
@@ -642,7 +658,39 @@ unsafe extern "system" fn keyboard_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LR
             if intercepted {
                 return 1;
             }
+        } else if event.flags & LLKHF_INJECTED != 0
+            && event.dwExtraInfo != INJECTED_BY_KIKYO
+            && matches!(wp as u32, WM_KEYDOWN | WM_SYSKEYDOWN)
+        {
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().as_mut() {
+                    state.invalidate_sequential_input();
+                }
+            });
         }
+    }
+    unsafe { CallNextHookEx(ptr::null_mut(), code, wp, lp) }
+}
+
+unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wp as u32,
+            WM_LBUTTONDOWN
+                | WM_RBUTTONDOWN
+                | WM_MBUTTONDOWN
+                | WM_XBUTTONDOWN
+                | WM_LBUTTONUP
+                | WM_RBUTTONUP
+                | WM_MBUTTONUP
+                | WM_XBUTTONUP
+        )
+    {
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow_mut().as_mut() {
+                state.invalidate_sequential_input();
+            }
+        });
     }
     unsafe { CallNextHookEx(ptr::null_mut(), code, wp, lp) }
 }
@@ -738,11 +786,19 @@ fn append_modified(
     }
 }
 
-fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
+fn send_batch(target: Focus, batch: &mut Vec<INPUT>, generation: Option<u64>) -> io::Result<()> {
     if batch.is_empty() {
         return Ok(());
     }
-    if target == Focus::current() {
+    if target == Focus::current()
+        && generation.is_none_or(|expected| {
+            STATE.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .is_some_and(|state| state.context.generation == expected)
+            })
+        })
+    {
         // SendInput enqueues events. Keep native editing keys behind the batch
         // until its last event reaches the hook, even with an empty out queue.
         batch.last_mut().unwrap().Anonymous.ki.dwExtraInfo = INJECTED_BATCH_END;
@@ -790,6 +846,11 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>) -> io::Result<()> {
         }
     } else {
         record_delivery("focus_changed_before_send", batch.len(), 0);
+        STATE.with(|slot| {
+            if let Some(state) = slot.borrow_mut().as_mut() {
+                state.invalidate_sequential_input();
+            }
+        });
     }
     batch.clear();
     Ok(())
@@ -810,6 +871,7 @@ fn send_output(
     output: &mut Vec<Output>,
     batch: &mut Vec<INPUT>,
     explicit_shift: bool,
+    generation: Option<u64>,
 ) -> io::Result<()> {
     for item in output.drain(..) {
         match item {
@@ -847,7 +909,7 @@ fn send_output(
                         }
                         KeySpec::DirectString(text) => append_text(batch, &text),
                         KeySpec::ImeOn | KeySpec::ImeOff => {
-                            send_batch(target, batch)?;
+                            send_batch(target, batch, generation)?;
                             if target == Focus::current() {
                                 let open = isize::from(stroke.key == KeySpec::ImeOn);
                                 let sent =
@@ -863,7 +925,7 @@ fn send_output(
             }
         }
     }
-    send_batch(target, batch)
+    send_batch(target, batch, generation)
 }
 
 unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
@@ -886,7 +948,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable\n       kikyo2 --login-startup enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical|shingetsu\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=imm|always\nime-access=auto|tsf|imm\nexclude-exe=executable-name-or-path\nexclude-class=window-class\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -958,6 +1020,24 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             SetConsoleCtrlHandler(Some(stop_handler), 0);
             STATE.with(|slot| slot.replace(None));
             return Err(error.into());
+        }
+        let mouse = SetWindowsHookExW(
+            WH_MOUSE_LL,
+            Some(mouse_hook),
+            GetModuleHandleW(ptr::null()),
+            0,
+        );
+        if mouse.is_null() {
+            eprintln!(
+                "Kikyo2: pointer hook unavailable, postfix shifts disabled: {}",
+                io::Error::last_os_error()
+            );
+            STATE.with(|slot| {
+                if let Some(state) = slot.borrow_mut().as_mut() {
+                    state.pointer_hook_available = false;
+                    state.typing.disable_postfix();
+                }
+            });
         }
         let ime_method = Arc::new(AtomicU32::new(method as u32));
         let stopping = Arc::new(AtomicBool::new(false));
@@ -1060,6 +1140,9 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
         }
         stopping.store(true, Relaxed);
         UnhookWindowsHookEx(hook);
+        if !mouse.is_null() {
+            UnhookWindowsHookEx(mouse);
+        }
         SetConsoleCtrlHandler(Some(stop_handler), 0);
         drop(tray);
         if let Some(monitor) = monitor {
@@ -1137,7 +1220,7 @@ fn event_loop(
             }
         }
         let pending = updates.and_then(Updates::latest).and_then(Result::ok);
-        let (focus, wait, explicit_shift) = STATE.with(|slot| {
+        let (focus, wait, explicit_shift, generation) = STATE.with(|slot| {
             let mut slot = slot.borrow_mut();
             let state = slot.as_mut().unwrap();
             if let Some(update) = pending {
@@ -1159,9 +1242,18 @@ fn event_loop(
             if !state.out.is_empty() {
                 mem::swap(&mut output, &mut state.out);
             }
-            (state.focus, wait, state.typing.has_pinky_shift())
+            (
+                state.focus,
+                wait,
+                state.typing.has_pinky_shift(),
+                state
+                    .typing
+                    .has_sequential_shifts()
+                    .then_some(state.context.generation),
+            )
         });
-        if let Err(error) = send_output(focus, &mut output, &mut batch, explicit_shift) {
+        if let Err(error) = send_output(focus, &mut output, &mut batch, explicit_shift, generation)
+        {
             // Stop intercepting if the output path no longer works.
             return Err(error.into());
         }
@@ -1237,6 +1329,24 @@ mod tests {
         };
         let planes = selection.read(None).unwrap().compile().unwrap();
         Runtime::new(settings, ForegroundState::default(), planes)
+    }
+
+    #[test]
+    fn shingetsu_pointer_change_discards_queued_replacement_and_target() {
+        let mut state = test_runtime(Settings::parse("profile=shingetsu\nime=always").unwrap());
+        state.context.enabled = true;
+        let a = physical_key(0x1e, false);
+        let l = physical_key(0x26, false);
+        assert!(state.step(Input::Down(a)));
+        assert!(state.step(Input::Up(a)));
+        assert!(state.step(Input::Down(l)));
+        assert!(matches!(state.out.last(), Some(Output::Sequence(strokes))
+            if strokes.first().is_some_and(|stroke| stroke.key == KeySpec::VirtualKey(VK_BACK))));
+        state.invalidate_sequential_input();
+        assert!(state.out.is_empty());
+        assert!(state.step(Input::Up(l)));
+        assert!(state.step(Input::Down(l)));
+        assert!(state.out.is_empty());
     }
 
     fn wide(text: &str) -> Vec<u16> {
@@ -1570,6 +1680,42 @@ mod tests {
                 (
                     0,
                     &[(0x1e, true), (0x18, true), (0x1c, false), (0x1c, true)],
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_delivers_shingetsu_prefix_and_ordered_backspace() {
+        // The helper disables IME. In raw input, Backspace removes the last
+        // romaji letter, making the placement of both Backspaces observable.
+        check_native_edit(
+            "profile=shingetsu\nime=always",
+            "pilyohbpa\r\n",
+            &[
+                (
+                    10,
+                    &[
+                        (0x25, false),
+                        (0x26, false),
+                        (0x10, false),
+                        (0x10, true),
+                        (0x26, true),
+                        (0x25, true),
+                    ],
+                ),
+                (20, &[(0x1e, false), (0x1e, true)]),
+                (
+                    20,
+                    &[
+                        (0x26, false),
+                        (0x26, true),
+                        (0x26, false),
+                        (0x26, true),
+                        (0x1c, false),
+                        (0x1c, true),
+                    ],
                 ),
             ],
         );

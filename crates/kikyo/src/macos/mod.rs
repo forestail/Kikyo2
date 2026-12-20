@@ -32,6 +32,15 @@ use ffi::*;
 const ANNOTATED_SESSION: u32 = 2;
 const LEFT_MOUSE_DOWN: u32 = 1;
 const RIGHT_MOUSE_DOWN: u32 = 3;
+const POINTER_EDITS: u64 = (1 << LEFT_MOUSE_DOWN)
+    | (1 << 2)
+    | (1 << RIGHT_MOUSE_DOWN)
+    | (1 << 4)
+    | (1 << 6)
+    | (1 << 7)
+    | (1 << 25)
+    | (1 << 26)
+    | (1 << 27);
 const KEY_DOWN: u32 = 10;
 const KEY_UP: u32 = 11;
 const FLAGS_CHANGED: u32 = 12;
@@ -534,6 +543,9 @@ impl Runtime {
             self.invalid_before = Some(Instant::now());
         }
         let Some(key) = keys::normalized(code) else {
+            if !up && self.typing.has_sequential_shifts() {
+                self.invalidate(false, "unmapped_native_key");
+            }
             return false;
         };
         let input = if up {
@@ -566,7 +578,10 @@ impl Runtime {
         if !up && editing {
             self.step(Input::Boundary, false);
         }
-        if matches!(input, Input::Down(_)) && self.context.enabled && editing {
+        if matches!(input, Input::Down(_))
+            && self.context.enabled
+            && (editing || self.typing.has_sequential_shifts() && !self.out.is_empty())
+        {
             self.out.push(Output::Tap(code, flags));
             self.deferred.insert(key, self.context.generation);
             return true;
@@ -609,7 +624,9 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
     if visible != flags {
         unsafe { CGEventSetFlags(event, visible) };
     }
-    if matches!(kind, LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN) {
+    if matches!(kind, LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN)
+        || state.typing.has_sequential_shifts() && POINTER_EDITS & (1u64 << kind) != 0
+    {
         state.invalidate(false, "pointer_focus_change");
         state.invalid_before = Some(Instant::now());
         return event;
@@ -650,13 +667,13 @@ fn modifiers(mods: Modifiers) -> u64 {
 }
 
 fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) -> usize {
-    let mut posted = 0;
-    for down in [true, false] {
+    let events = [true, false]
+        .map(|down| unsafe { Owned::new(CGEventCreateKeyboardEvent(ptr::null_mut(), code, down)) });
+    let [Some(down), Some(up)] = events else {
+        return 0;
+    };
+    for (event, down) in [(down, true), (up, false)] {
         unsafe {
-            let Some(event) = Owned::new(CGEventCreateKeyboardEvent(ptr::null_mut(), code, down))
-            else {
-                break;
-            };
             CGEventSetFlags(event.as_ptr(), flags);
             CGEventSetIntegerValueField(event.as_ptr(), FIELD_MARKER, MARKER);
             CGEventSetIntegerValueField(event.as_ptr(), FIELD_REPEAT, 0);
@@ -664,40 +681,54 @@ fn post_key(pid: i32, code: u16, flags: u64, utf16: &[u16]) -> usize {
                 CGEventKeyboardSetUnicodeString(event.as_ptr(), utf16.len(), utf16.as_ptr());
             }
             CGEventPostToPid(pid, event.as_ptr());
-            posted += 1;
         }
     }
-    posted
+    2
 }
 
-fn post_output(pid: i32, output: Vec<Output>) -> (usize, usize) {
+fn post_output(pid: i32, output: Vec<Output>, ordered: bool) -> (usize, usize) {
     let mut requested = 0;
     let mut posted = 0;
     const UNMAPPED: u16 = u16::MAX;
     let mut post = |code, flags, text: &[u16]| {
         requested += 2;
-        if code != UNMAPPED {
-            posted += post_key(pid, code, flags, text);
-        }
+        let count = if code == UNMAPPED
+            || ordered && foreground(false).is_none_or(|(current, _)| current != pid)
+        {
+            0
+        } else {
+            post_key(pid, code, flags, text)
+        };
+        posted += count;
+        !ordered || count == 2
     };
-    for item in output {
+    'output: for item in output {
         match item {
-            Output::Tap(code, flags) => post(code, flags, &[]),
+            Output::Tap(code, flags) => {
+                if !post(code, flags, &[]) {
+                    break;
+                }
+            }
             Output::Sequence(strokes) => {
                 for stroke in strokes {
                     let flags = modifiers(stroke.mods);
                     let code = match stroke.key {
                         KeySpec::Char(c) => {
-                            if let Some((code, shift)) = keys::from_char(c) {
-                                post(code, flags | (u64::from(shift) * SHIFT), &[]);
+                            let sent = if let Some((code, shift)) = keys::from_char(c) {
+                                post(code, flags | (u64::from(shift) * SHIFT), &[])
                             } else {
-                                post(0, flags, c.encode_utf16(&mut [0; 2]));
+                                post(0, flags, c.encode_utf16(&mut [0; 2]))
+                            };
+                            if !sent {
+                                break 'output;
                             }
                             continue;
                         }
                         KeySpec::DirectString(text) => {
                             for c in text.chars() {
-                                post(0, flags, c.encode_utf16(&mut [0; 2]));
+                                if !post(0, flags, c.encode_utf16(&mut [0; 2])) {
+                                    break 'output;
+                                }
                             }
                             continue;
                         }
@@ -706,10 +737,8 @@ fn post_output(pid: i32, output: Vec<Output>) -> (usize, usize) {
                         KeySpec::ImeOn => Some(0x68),  // JIS Kana
                         KeySpec::ImeOff => Some(0x66), // JIS Eisu
                     };
-                    if let Some(code) = code {
-                        post(code, flags, &[]);
-                    } else {
-                        post(UNMAPPED, flags, &[]);
+                    if !post(code.unwrap_or(UNMAPPED), flags, &[]) {
+                        break 'output;
                     }
                 }
             }
@@ -830,7 +859,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     if args == [OsStr::new("--help")] {
         println!(
-            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable|enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
+            "Usage: kikyo2 --settings [settings-file]\n       kikyo2 [settings-file | --request-permissions]\n       kikyo2 --show-effective [settings-file]\n       kikyo2 --replay-diagnostic <report.json>\n       kikyo2 --migrate-legacy <settings.json> <new-settings.ini>\n       kikyo2 --migrate-statistics <analytics.json> <settings.ini> [map]\n       kikyo2 --login-startup status|disable|enable [settings-file]\nprofile=shingeta|shingeta-kana|naginata-horizontal|naginata-vertical|shingetsu\nor layout=path-to-layout\nor active-layout=id with [layout.id] sections\nime=source|always\nexclude-bundle=bundle-id\nexclude-title=title-fragment"
         );
         return Ok(());
     }
@@ -892,11 +921,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     ANNOTATED_SESSION,
                     0,
                     0,
-                    (1 << KEY_DOWN)
-                        | (1 << KEY_UP)
-                        | (1 << FLAGS_CHANGED)
-                        | (1 << LEFT_MOUSE_DOWN)
-                        | (1 << RIGHT_MOUSE_DOWN),
+                    (1 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED) | POINTER_EDITS,
                     event_tap,
                     (&mut *state as *mut Runtime).cast(),
                 ))
@@ -993,7 +1018,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             state.observe_target(checked, source_id.clone(), Instant::now());
             if checked == target {
                 let trace = state.typing.delivery_ticket();
-                let (requested, posted) = post_output(pid, std::mem::take(&mut state.out));
+                let ordered = state.typing.has_sequential_shifts();
+                let (requested, posted) = post_output(pid, std::mem::take(&mut state.out), ordered);
+                if ordered && requested != posted {
+                    state.invalidate(false, "ordered_output_incomplete");
+                }
                 if let Some(ticket) = trace {
                     state.typing.record_delivery(
                         &ticket,

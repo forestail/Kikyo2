@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use kikyo_core::legacy::{Cell, KeySpec, KeyStroke, Modifiers, ThumbMode};
+use kikyo_core::legacy::{Cell, KeySpec, KeyStroke, Modifiers, SequentialShifts, ThumbMode};
 use kikyo_core::{Context, Engine, Input, Key, Layout, Time, Timing};
 
 use crate::diagnostic::Event;
@@ -36,6 +36,10 @@ pub(crate) struct Typing {
     character_keys: BTreeSet<Key>,
     pinky_shifts: BTreeSet<Key>,
     ime_keys: BTreeMap<Key, KeySpec>,
+    sequential: SequentialShifts,
+    sequential_context: Context,
+    sequential_plane: Option<usize>,
+    replaceable: Option<char>,
 }
 
 impl Typing {
@@ -66,6 +70,10 @@ impl Typing {
             character_keys: planes.character_keys,
             pinky_shifts,
             ime_keys: planes.ime_keys,
+            sequential: planes.sequential,
+            sequential_context: context,
+            sequential_plane: None,
+            replaceable: None,
         }
     }
 
@@ -85,6 +93,8 @@ impl Typing {
         });
         self.name = planes.name;
         self.ime_keys = planes.ime_keys;
+        self.sequential = planes.sequential;
+        self.cancel_sequential();
         self.clear_prefix();
         self.engine.replace_layout(planes.base, planes.timing);
         self.timing = planes.timing;
@@ -117,11 +127,102 @@ impl Typing {
     }
 
     fn clear_layers(&mut self) {
+        self.cancel_sequential();
         self.clear_prefix();
         if let Some(last) = self.held.last() {
             self.switch(Some(last.slot), None);
             self.held.clear();
         }
+    }
+
+    pub fn has_sequential_shifts(&self) -> bool {
+        !self.sequential.prefixes.is_empty() || !self.sequential.postfix.is_empty()
+    }
+
+    #[cfg(windows)]
+    pub fn disable_postfix(&mut self) {
+        self.replaceable = None;
+        self.sequential.postfix.clear();
+        self.sequential.kana.clear();
+        let recorded = &mut Arc::make_mut(&mut self.diagnostic_planes).sequential;
+        recorded.postfix.clear();
+        recorded.kana.clear();
+    }
+
+    fn cancel_sequential(&mut self) {
+        self.sequential_plane = None;
+        self.replaceable = None;
+    }
+
+    fn remember_kana(&mut self, strokes: &[KeyStroke]) {
+        self.replaceable = self
+            .sequential
+            .kana
+            .iter()
+            .find_map(|(&kana, sequence)| (sequence == strokes).then_some(kana))
+            .filter(|kana| {
+                self.sequential
+                    .postfix
+                    .values()
+                    .any(|table| table.contains_key(kana))
+            });
+    }
+
+    fn route_sequential(
+        &mut self,
+        key: Key,
+        at: Time,
+        context: Context,
+        output: &mut impl FnMut(&[KeyStroke]),
+    ) -> bool {
+        let active = self.sequential_plane.take();
+        let path = active.map_or(&[][..], |index| {
+            self.sequential.prefixes[index].path.as_slice()
+        });
+        let child = self.sequential.prefixes.iter().position(|plane| {
+            plane
+                .path
+                .split_last()
+                .is_some_and(|(last, parent)| *last == key && parent == path)
+        });
+        let cell = active
+            .and_then(|index| self.sequential.prefixes[index].cells.get(&key))
+            .cloned();
+        let fallback = (active.is_some() && child.is_none() && cell.is_none())
+            .then(|| {
+                self.sequential
+                    .prefixes
+                    .iter()
+                    .position(|plane| plane.path == [key])
+            })
+            .flatten();
+        if let Some(index) = child.or(fallback) {
+            self.recognize(at, context, Input::Boundary, output);
+            self.replaceable = None;
+            self.sequential_plane = Some(index);
+        } else if let Some(cell) = cell {
+            self.replaceable = None;
+            if let Cell::Sequence(strokes) = cell {
+                self.remember_kana(&strokes);
+                output(&strokes);
+            }
+        } else if self.sequential.postfix.contains_key(&key) {
+            self.recognize(at, context, Input::Boundary, output);
+            let from = self.replaceable.take();
+            if let Some(to) = from.and_then(|from| self.sequential.postfix[&key].get(&from)) {
+                let mut strokes = vec![KeyStroke {
+                    key: KeySpec::VirtualKey(0x08),
+                    mods: Modifiers::default(),
+                }];
+                strokes.extend_from_slice(&self.sequential.kana[to]);
+                self.remember_kana(&strokes[1..]);
+                output(&strokes);
+            }
+        } else {
+            return false;
+        }
+        self.captured.insert(key);
+        true
     }
 
     fn clear_prefix(&mut self) {
@@ -257,6 +358,8 @@ impl Typing {
                     && self.held.is_empty()
                     && self.prefix_down.is_none()
                     && self.prefix_table.is_none()
+                    && self.sequential_plane.is_none()
+                    && self.replaceable.is_none()
                 {
                     self.recorder.as_ref().unwrap().report(
                         ticket,
@@ -336,6 +439,10 @@ impl Typing {
         ime_keys_enabled: bool,
         mut output: impl FnMut(&[KeyStroke]),
     ) -> bool {
+        if context != self.sequential_context {
+            self.cancel_sequential();
+            self.sequential_context = context;
+        }
         if let Input::Down(key) = input {
             if self.captured.contains(&key) {
                 return true;
@@ -344,6 +451,7 @@ impl Typing {
             if ime_keys_enabled && let Some(action) = self.ime_keys.get(&key).cloned() {
                 self.recognize(at, context, Input::Boundary, &mut output);
                 self.clear_prefix();
+                self.cancel_sequential();
                 self.held.iter_mut().for_each(|thumb| thumb.used = true);
                 self.captured.insert(key);
                 output(&[KeyStroke {
@@ -355,6 +463,7 @@ impl Typing {
             if context.enabled
                 && let Some(slot) = self.thumbs.iter().position(|thumb| thumb.key == key)
             {
+                self.cancel_sequential();
                 self.captured.insert(key);
                 if self.thumbs[slot].mode == ThumbMode::Prefix {
                     self.held.iter_mut().for_each(|thumb| thumb.used = true);
@@ -373,6 +482,14 @@ impl Typing {
                     used: previous.is_some(),
                     repeated: false,
                 });
+                return true;
+            }
+            if context.enabled
+                && self.has_sequential_shifts()
+                && self.held.is_empty()
+                && self.prefix_table.is_none()
+                && self.route_sequential(key, at, context, &mut output)
+            {
                 return true;
             }
             self.held.iter_mut().for_each(|thumb| thumb.used = true);
@@ -425,8 +542,12 @@ impl Typing {
             }
             return true;
         }
-        self.recognize(at, context, input, &mut output)
-            || self.suppress_unassigned_repeat(input, context)
+        let captured = self.recognize(at, context, input, &mut output)
+            || self.suppress_unassigned_repeat(input, context);
+        if !captured && matches!(input, Input::Down(_) | Input::Repeat(_) | Input::Boundary) {
+            self.cancel_sequential();
+        }
+        captured
     }
 
     fn switch(&mut self, from: Option<usize>, to: Option<usize>) {
@@ -461,7 +582,15 @@ impl Typing {
             if (!decision.repeat || self.repeat_assigned || definition.repeat_on_hold)
                 && let Cell::Sequence(strokes) = &definition.action
             {
-                output(strokes);
+                if self.sequential.postfix.is_empty() {
+                    output(strokes);
+                } else {
+                    let strokes = strokes.clone();
+                    self.remember_kana(&strokes);
+                    output(&strokes);
+                }
+            } else if matches!(definition.action, Cell::Suppress) {
+                self.replaceable = None;
             }
         }
         step.intercept
@@ -511,6 +640,124 @@ mod tests {
             output.extend(strokes.iter().map(|stroke| stroke.key.clone()));
         });
         (intercept, output)
+    }
+
+    #[test]
+    fn shingetsu_prefix_and_postfix_follow_the_active_plane() {
+        let (selection, _) = crate::profile::Selection::settings("profile=shingetsu").unwrap();
+        let planes = selection.read(None).unwrap().compile().unwrap();
+        let mut typing = Typing::new(planes.clone(), ACTIVE);
+        let map = kikyo_core::legacy::new_us_101();
+        let run = |typing: &mut Typing, steps: &[(&str, bool)], expected: &[KeySpec]| {
+            let mut actual = Vec::new();
+            for (at, &(name, down)) in steps.iter().enumerate() {
+                let key = map.key_named(name).unwrap();
+                let input = if down {
+                    Input::Down(key)
+                } else {
+                    Input::Up(key)
+                };
+                let (captured, strokes) = send(typing, ACTIVE, at as Time, input);
+                assert!(captured, "{input:?}");
+                actual.extend(strokes);
+            }
+            assert_eq!(actual, expected);
+        };
+        let letters = |text: &str| text.chars().map(KeySpec::Char).collect::<Vec<_>>();
+        run(
+            &mut typing,
+            &[
+                ("k", true),
+                ("l", true),
+                ("q", true),
+                ("q", false),
+                ("l", false),
+                ("k", false),
+            ],
+            &letters("pilyo"),
+        );
+        let mut typing = Typing::new(planes.clone(), ACTIVE);
+        run(
+            &mut typing,
+            &[("d", true), ("l", true), ("l", false), ("d", false)],
+            &letters("wa"),
+        );
+        let mut typing = Typing::new(planes.clone(), ACTIVE);
+        let mut expected = letters("ha");
+        for text in ["ba", "pa"] {
+            expected.push(KeySpec::VirtualKey(8));
+            expected.extend(letters(text));
+        }
+        run(
+            &mut typing,
+            &[
+                ("a", true),
+                ("a", false),
+                ("l", true),
+                ("l", false),
+                ("l", true),
+                ("l", false),
+                ("l", true),
+                ("l", false),
+            ],
+            &expected,
+        );
+
+        let a = map.key_named("a").unwrap();
+        let l = map.key_named("l").unwrap();
+        let mut typing = Typing::new(planes.clone(), ACTIVE);
+        assert_eq!(
+            send(&mut typing, ACTIVE, 0, Input::Down(a)).1,
+            letters("ha")
+        );
+        send(&mut typing, ACTIVE, 1, Input::Up(a));
+        assert_eq!(
+            send(&mut typing, ACTIVE, 2, Input::Down(l)).1,
+            [
+                KeySpec::VirtualKey(8),
+                KeySpec::Char('b'),
+                KeySpec::Char('a')
+            ]
+        );
+        assert_eq!(
+            send(&mut typing, ACTIVE, 3, Input::Repeat(l)),
+            (true, vec![])
+        );
+        send(&mut typing, ACTIVE, 4, Input::Up(l));
+        typing.cancel_layers();
+        assert_eq!(send(&mut typing, ACTIVE, 5, Input::Down(l)), (true, vec![]));
+
+        for boundary in [Input::Down(RETURN), Input::Boundary] {
+            let mut typing = Typing::new(planes.clone(), ACTIVE);
+            send(&mut typing, ACTIVE, 0, Input::Down(a));
+            send(&mut typing, ACTIVE, 1, Input::Up(a));
+            send(&mut typing, ACTIVE, 2, boundary);
+            assert_eq!(send(&mut typing, ACTIVE, 3, Input::Down(l)), (true, vec![]));
+        }
+    }
+
+    #[test]
+    fn sequential_headers_reject_ambiguous_definitions() {
+        for (definition, message) in [
+            ("{k}{l}\nあ", "missing parent"),
+            ("{a}\nあ", "conflicts with a base"),
+            ("{k}\nあ\n{k}\nう", "duplicate prefix"),
+            ("[後置シフト]\nは,ば", "missing postfix"),
+            (
+                "[後置シフト]\n{l}\nは,ば\nは,ぱ",
+                "duplicate postfix source",
+            ),
+            ("[後置シフト]\n{a}\nは,ば", "conflicting postfix"),
+        ] {
+            let error = Snapshot::File {
+                path: "shift.kky".into(),
+                bytes: format!("[ローマ字シフト無し]\n,\n,\nは\n{definition}\n").into_bytes(),
+            }
+            .compile()
+            .err()
+            .expect("invalid shift definition");
+            assert!(error.contains(message), "{error}");
+        }
     }
 
     #[test]

@@ -748,6 +748,10 @@ impl Document {
         map: &KeyboardMap,
         base: &Layout<Cell>,
     ) -> Result<SequentialShifts, ReadError> {
+        let base_keys: BTreeSet<Key> = base
+            .legacy_definitions()
+            .flat_map(|definition| definition.keys.into_iter())
+            .collect();
         let mut result = SequentialShifts {
             postfix: self.postfix.clone(),
             ..SequentialShifts::default()
@@ -765,11 +769,7 @@ impl Document {
                 }
                 let (key, parent) = plane.prefix.split_last().unwrap();
                 if parent.is_empty() {
-                    if base
-                        .legacy_definitions()
-                        .any(|definition| definition.keys.contains(key))
-                        || result.postfix.contains_key(key)
-                    {
+                    if base_keys.contains(key) || result.postfix.contains_key(key) {
                         return Err(fail("prefix key conflicts with a base assignment"));
                     }
                 } else {
@@ -797,11 +797,7 @@ impl Document {
         }
         for (&key, table) in &result.postfix {
             let at = self.postfix_locations[&key];
-            if table.is_empty()
-                || base
-                    .legacy_definitions()
-                    .any(|definition| definition.keys.contains(&key))
-            {
+            if table.is_empty() || base_keys.contains(&key) {
                 return Err(error(
                     at.line,
                     at.column,

@@ -19,10 +19,12 @@ const LAYOUT_CHANGED: u32 = WM_APP + 2;
 const KEY_SELECT: u32 = NIN_SELECT | 1;
 const TOGGLE: usize = 1;
 const SETTINGS: usize = 5;
+const OPEN_SETTINGS_MSG: *const u16 = w!("Kikyo2.OpenSettings");
 pub fn activate() -> bool {
     unsafe {
         let hwnd = FindWindowW(CLASS, w!("Kikyo2"));
-        !hwnd.is_null() && PostMessageW(hwnd, WM_COMMAND, SETTINGS, 0) != 0
+        let msg = RegisterWindowMessageW(OPEN_SETTINGS_MSG);
+        !hwnd.is_null() && msg != 0 && PostMessageW(hwnd, msg, 0, 0) != 0
     }
 }
 const ICON_ENABLED: usize = 101;
@@ -37,6 +39,7 @@ struct State {
     set_enabled: u32,
     stop: u32,
     taskbar_created: u32,
+    open_settings: u32,
     enabled: bool,
 }
 
@@ -82,6 +85,7 @@ impl Tray {
                     set_enabled,
                     stop,
                     taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
+                    open_settings: unsafe { RegisterWindowMessageW(OPEN_SETTINGS_MSG) },
                     enabled,
                 };
                 STATE.set(Some(state));
@@ -298,6 +302,9 @@ unsafe extern "system" fn window_proc(
         msg if state.taskbar_created != 0 && msg == state.taskbar_created => unsafe {
             add_icon(hwnd, state.enabled)
         },
+        msg if state.open_settings != 0 && msg == state.open_settings => unsafe {
+            PostMessageW(hwnd, WM_COMMAND, SETTINGS, 0);
+        },
         CALLBACK
             if matches!(
                 lparam as u16 as u32,
@@ -342,23 +349,24 @@ unsafe extern "system" fn window_proc(
                 });
             }
         }
-        WM_COMMAND if wparam == SETTINGS => PANEL.with(|p| {
-            let tray_window = hwnd as isize;
-            if let Some(panel) = p.borrow_mut().as_mut()
-                && let Err(e) = panel.open(state.enabled, move || unsafe {
-                    PostMessageW(tray_window as HWND, WM_COMMAND, TOGGLE, 0);
-                })
-            {
+        WM_COMMAND if wparam == SETTINGS => {
+            let result = PANEL.with(|p| {
+                let tray_window = hwnd as isize;
+                if let Some(panel) = p.borrow_mut().as_mut() {
+                    panel.open(state.enabled, move || unsafe {
+                        PostMessageW(tray_window as HWND, WM_COMMAND, TOGGLE, 0);
+                    })
+                } else {
+                    Ok(())
+                }
+            });
+            if let Err(e) = result {
+                let message: Vec<u16> = format!("{e}\0").encode_utf16().collect();
                 unsafe {
-                    MessageBoxW(
-                        hwnd,
-                        format!("{e}\0").encode_utf16().collect::<Vec<_>>().as_ptr(),
-                        w!("Kikyo2"),
-                        MB_ICONERROR,
-                    );
+                    MessageBoxW(hwnd, message.as_ptr(), w!("Kikyo2"), MB_ICONERROR);
                 }
             }
-        }),
+        }
         WM_COMMAND if wparam == TOGGLE => unsafe {
             let next = !state.enabled;
             if PostThreadMessageW(state.input_thread, state.set_enabled, usize::from(next), 0) != 0

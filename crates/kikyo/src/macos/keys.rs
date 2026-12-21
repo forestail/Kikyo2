@@ -116,10 +116,30 @@ pub(super) fn visible_flags(flags: u64, captured: u64) -> u64 {
     visible
 }
 
+const NORMALIZED_TABLE: [Option<Key>; 128] = {
+    let mut table = [None; 128];
+    let mut i = 0;
+    while i < POSITIONS.len() {
+        let (apple, scan, extended) = POSITIONS[i];
+        if (apple as usize) < table.len() {
+            let code = if extended { scan | 0x8000 } else { scan };
+            table[apple as usize] = Some(Key(code));
+        }
+        i += 1;
+    }
+    table
+};
+
 pub(super) fn normalized(code: u16) -> Option<Key> {
-    POSITIONS.iter().find_map(|&(apple, scan, extended)| {
-        (apple == code).then_some(physical_key(scan, extended))
-    })
+    NORMALIZED_TABLE
+        .get(code as usize)
+        .copied()
+        .flatten()
+        .or_else(|| {
+            POSITIONS.iter().find_map(|&(apple, scan, extended)| {
+                (apple == code).then_some(physical_key(scan, extended))
+            })
+        })
 }
 
 pub(super) fn native(scan: u16, extended: bool) -> Option<u16> {

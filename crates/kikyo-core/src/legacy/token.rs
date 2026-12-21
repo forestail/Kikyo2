@@ -139,6 +139,9 @@ fn parse_key_sequence_expanded_with_mode(
 ) -> Vec<KeyStroke> {
     let mut seq = Vec::new();
     let chars: Vec<char> = raw.chars().collect();
+    let last_non_modifier = chars
+        .iter()
+        .rposition(|&ch| !matches!(ch, 'S' | 'C' | 'A' | 'W'));
     let mut i = 0;
 
     let mut current_mods = Modifiers::none();
@@ -150,21 +153,16 @@ fn parse_key_sequence_expanded_with_mode(
         // a non-modifier character following. Otherwise, treat as a literal letter.
         // This preserves "Sa" -> Shift+a while making bare "S" output literal "S"
         // (needed by layouts that assign a bare uppercase S/C/A/W to a cell).
-        if matches!(c, 'S' | 'C' | 'A' | 'W') {
-            let has_following_non_modifier =
-                (i + 1..chars.len()).any(|j| !matches!(chars[j], 'S' | 'C' | 'A' | 'W'));
-            if has_following_non_modifier {
-                match c {
-                    'S' => current_mods.shift = true,
-                    'C' => current_mods.ctrl = true,
-                    'A' => current_mods.alt = true,
-                    'W' => current_mods.win = true,
-                    _ => unreachable!(),
-                }
-                i += 1;
-                continue;
+        if matches!(c, 'S' | 'C' | 'A' | 'W') && last_non_modifier.is_some_and(|last| last > i) {
+            match c {
+                'S' => current_mods.shift = true,
+                'C' => current_mods.ctrl = true,
+                'A' => current_mods.alt = true,
+                'W' => current_mods.win = true,
+                _ => unreachable!(),
             }
-            // Else fall through to default parsing (treat as literal letter).
+            i += 1;
+            continue;
         }
 
         let (mut strokes, consumed) = parse_unit(&chars[i..], mode, kb_map);

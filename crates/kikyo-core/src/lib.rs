@@ -554,9 +554,9 @@ impl<A> Engine<A> {
     fn candidates(&self, anchor: PressId, layout: &Layout<A>) -> Candidates {
         let key = self.presses[&anchor].key;
         let mut candidates = Candidates::default();
+        let mut ids = Vec::with_capacity(4);
         for &index in layout.by_key.get(&key).into_iter().flatten() {
-            let rule = layout.definition(index);
-            let mut ids = Vec::with_capacity(rule.keys.len());
+            ids.clear();
             self.match_keys(anchor, (layout, index), &mut ids, 0, false, &mut candidates);
         }
         candidates
@@ -663,6 +663,14 @@ impl Candidates {
                 }
             }
             Status::Ready => {
+                if let Some((previous, _)) = &self.best {
+                    let previous_rule = layout.definition(*previous);
+                    if (rule.keys.len(), rule.priority)
+                        < (previous_rule.keys.len(), previous_rule.priority)
+                    {
+                        return;
+                    }
+                }
                 let mut ids = ids.to_vec();
                 ids.sort_unstable();
                 let replace = self.best.as_ref().is_none_or(|(previous, previous_ids)| {

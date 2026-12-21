@@ -53,11 +53,15 @@ impl ResidentInstance {
 
     #[cfg(target_os = "macos")]
     fn try_acquire(path: &std::path::Path) -> io::Result<Option<Self>> {
+        use std::os::unix::fs::OpenOptionsExt;
+        // O_NOFOLLOW on macOS (Darwin)
+        const O_NOFOLLOW: i32 = 0x0100;
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
+            .custom_flags(O_NOFOLLOW)
             .open(path)?;
         // Keep the file in place so that all contenders lock the same inode.
         match file.try_lock() {

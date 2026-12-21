@@ -209,21 +209,28 @@ fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: b
                 time: observed,
             })
         };
-        match lookup() {
+        let changed = match lookup() {
             Ok(sample) => {
-                published_sample.last = Some(sample);
-                published_sample.failure = None;
+                let changed =
+                    published_sample.last.as_ref() != Some(&sample) || published_sample.failure.is_some();
+                if changed {
+                    published_sample.last = Some(sample);
+                    published_sample.failure = None;
+                }
+                changed
             }
             Err(reason) => {
+                let was_none = published_sample.failure.is_none();
                 published_sample
                     .failure
                     .get_or_insert_with(|| FocusFailure {
                         since: Instant::now(),
                         reason,
                     });
+                was_none
             }
-        }
-        if let Ok(mut target) = published.write() {
+        };
+        if changed && let Ok(mut target) = published.write() {
             *target = published_sample.clone();
         }
         thread::sleep(PROBE_INTERVAL);

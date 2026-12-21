@@ -329,8 +329,8 @@ impl Selection {
             }) {
                 return Err(format!("{}: expected .kky, .yab or .bnz", path.display()));
             }
-            let bytes =
-                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let bytes = read_limited(&path, MAX_CONFIG_BYTES)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
             Snapshot::File { path, bytes }
         } else {
             let profile = self.builtin.ok_or("配列が登録されていません")?;
@@ -342,8 +342,8 @@ impl Selection {
                 Some(path) => path,
                 None => distributed_layout(filename)?,
             };
-            let bytes =
-                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let bytes = read_limited(&path, MAX_CONFIG_BYTES)
+                .map_err(|error| format!("{}: {error}", path.display()))?;
             Snapshot::File { path, bytes }
         };
         let keymap = self
@@ -361,8 +361,8 @@ impl Selection {
                     .and_then(Path::parent)
                     .unwrap_or(Path::new("."))
                     .join(file);
-                let bytes =
-                    std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+                let bytes = read_limited(&path, MAX_CONFIG_BYTES)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
                 Snapshot::Mapped {
                     source: Box::new(source),
                     map: MapSource::File { path, bytes },
@@ -1067,14 +1067,49 @@ impl Updates {
         let (tx, ready) = mpsc::channel();
         thread::spawn(move || {
             let read_settings = || {
-                std::fs::read_to_string(&config)
+                let bytes = read_limited(&config, MAX_CONFIG_BYTES)
+                    .map_err(|error| format!("{}: {error}", config.display()))?;
+                String::from_utf8(bytes)
                     .map_err(|error| format!("{}: {error}", config.display()))
             };
             let read = || {
                 let text = read_settings()?;
                 LiveSnapshot::read(&config, &text, select)
             };
+            let file_stamp = |path: &Path| {
+                std::fs::metadata(path)
+                    .ok()
+                    .map(|m| (m.len(), m.modified().ok()))
+            };
+            let snapshot_stamps = |snap: &Result<LiveSnapshot, String>| {
+                let mut stamps = vec![file_stamp(&config)];
+                if let Ok(live) = snap
+                    && let Some(snapshot) = &live.layout
+                {
+                    let mut cur: &Snapshot = snapshot;
+                    loop {
+                        match cur {
+                            Snapshot::File { path, .. } => {
+                                stamps.push(file_stamp(path));
+                                break;
+                            }
+                            Snapshot::Mapped { source, map } => {
+                                if let MapSource::File { path, .. } = map {
+                                    stamps.push(file_stamp(path));
+                                }
+                                cur = source;
+                            }
+                            Snapshot::Registered { source, .. }
+                            | Snapshot::LegacyDefaults { source, .. } => {
+                                cur = source;
+                            }
+                        }
+                    }
+                }
+                stamps
+            };
             let mut last = Ok(initial);
+            let mut last_stamps = snapshot_stamps(&last);
             loop {
                 let request = match requests.recv_timeout(Duration::from_millis(300)) {
                     Ok(request) => request,
@@ -1088,6 +1123,7 @@ impl Updates {
                     {
                         Ok(Some((snapshot, planes))) => {
                             last = Ok(snapshot);
+                            last_stamps = snapshot_stamps(&last);
                             Ok(planes)
                         }
                         Ok(None) => {
@@ -1104,8 +1140,12 @@ impl Updates {
                     wake();
                     continue;
                 }
+                if matches!(request, UpdateRequest::Poll) && snapshot_stamps(&last) == last_stamps {
+                    continue;
+                }
                 let next = read();
                 if matches!(request, UpdateRequest::Poll) && next == last {
+                    last_stamps = snapshot_stamps(&last);
                     continue;
                 }
                 let update = match &next {
@@ -1116,6 +1156,7 @@ impl Updates {
                     continue;
                 }
                 last = next;
+                last_stamps = snapshot_stamps(&last);
                 if let Err(error) = &update {
                     eprintln!("Kikyo2 layout reload: {error}");
                 }
@@ -1188,13 +1229,22 @@ fn switch_registration(
         return Ok(None);
     };
     let next_id = &target.id;
-    let start = original
+    let line_index = selection
+        .active_line
+        .checked_sub(1)
+        .ok_or_else(|| format!("{}: active layout line is invalid", config.display()))?;
+    let start: usize = original
         .split_inclusive('\n')
-        .take(selection.active_line - 1)
+        .take(line_index)
         .map(str::len)
         .sum();
-    let line = original[start..].lines().next().unwrap();
-    let (_, value) = line.split_once('=').unwrap();
+    let line = original[start..]
+        .lines()
+        .next()
+        .ok_or_else(|| format!("{}: active layout line is missing", config.display()))?;
+    let (_, value) = line
+        .split_once('=')
+        .ok_or_else(|| format!("{}: active layout line has no '='", config.display()))?;
     let value_start = start + line.len() - value.trim_start().len();
     let mut updated = original.to_owned();
     updated.replace_range(value_start..value_start + value.trim().len(), next_id);
@@ -1229,17 +1279,46 @@ pub(crate) fn save_selection(config: &Path, original: &str, updated: &str) -> st
     save_file(config, original.as_bytes(), updated.as_bytes())
 }
 
+pub(crate) const MAX_CONFIG_BYTES: u64 = 16 * 1024 * 1024;
+
+pub(crate) fn read_limited(path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    if let Ok(meta) = file.metadata()
+        && meta.len() > max_bytes
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("file exceeds maximum size of {max_bytes} bytes"),
+        ));
+    }
+    let mut buf = Vec::new();
+    let mut limited = file.take(max_bytes.saturating_add(1));
+    limited.read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("file exceeds maximum size of {max_bytes} bytes"),
+        ));
+    }
+    Ok(buf)
+}
+
 pub(crate) fn save_file(config: &Path, original: &[u8], updated: &[u8]) -> std::io::Result<()> {
     use std::fs;
     use std::io::{self, Write};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
     let target = config.canonicalize()?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let temp = target.with_file_name(format!(
-        ".kikyo2-{}-{}.tmp",
+        ".kikyo2-{}-{}-{seq}.tmp",
         std::process::id(),
         now.as_nanos()
     ));

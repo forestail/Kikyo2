@@ -83,6 +83,11 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 Err(error) => return Err(error.into()),
             }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o644))?;
+            }
         }
         _ => return Err("usage: kikyo2 --login-startup status|disable or --login-startup enable [settings-file]".into()),
     }

@@ -162,6 +162,7 @@ impl Recorder {
             .name("kikyo-statistics".into())
             .spawn(move || {
                 let _ = fs::remove_file(&trace_path);
+                let _ = fs::remove_file(&report_path);
                 let mut status = ReportStatus::default();
                 let mut report: Option<Report> = None;
                 let mut report_stopping = false;
@@ -169,17 +170,28 @@ impl Recorder {
                 let mut trace = VecDeque::with_capacity(TRACE_LIMIT);
                 let mut trace_dirty = false;
                 let mut next = Instant::now();
+                let mut next_stats_flush = Instant::now() + Duration::from_secs(10);
+                let mut last_control_stamp: Option<(u64, Option<SystemTime>)> = None;
                 loop {
-                    if Instant::now() >= next {
-                        match read::<Controls>(&control_path) {
-                            Ok(current) => controls = current,
-                            Err(error) => eprintln!("Kikyo2 statistics: {error}"),
+                    let now = Instant::now();
+                    if now >= next {
+                        let control_stamp = fs::metadata(&control_path)
+                            .ok()
+                            .map(|m| (m.len(), m.modified().ok()));
+                        if control_stamp != last_control_stamp {
+                            last_control_stamp = control_stamp;
+                            match read::<Controls>(&control_path) {
+                                Ok(current) => controls = current,
+                                Err(error) => eprintln!("Kikyo2 statistics: {error}"),
+                            }
                         }
+                        let mut force_stats_flush = false;
                         if controls.clear != stats.cleared {
                             stats.records.clear();
                             stats.cleared = controls.clear;
                             worker_clear.store(controls.clear, Relaxed);
                             dirty = true;
+                            force_stats_flush = true;
                         }
                         let requested = controls.trace_id != ignore_trace_id
                             && controls.trace_until > seconds();
@@ -213,13 +225,14 @@ impl Recorder {
                             trace.clear();
                             trace_dirty = true;
                         }
-                        if dirty {
+                        if dirty && (force_stats_flush || trace_dirty || now >= next_stats_flush) {
                             dirty = !flush(&stats_path, &stats);
+                            next_stats_flush = now + Duration::from_secs(10);
                         }
                         if trace_dirty {
                             trace_dirty = !flush(&trace_path, &trace);
                         }
-                        next = Instant::now() + Duration::from_millis(500);
+                        next = now + Duration::from_millis(500);
                     }
                     match receiver.recv_timeout(next.saturating_duration_since(Instant::now())) {
                         Ok(Message::Sample(sample)) => {
@@ -401,12 +414,17 @@ fn accumulate(stats: &mut Statistics, controls: &Controls, sample: &Sample) -> b
         .efficiency
         .get_or_insert_with(EfficiencyCounts::default);
     if let Input::Down(key) = sample.input {
-        record.physical += 1;
-        *record.keys.entry(key.0).or_default() += 1;
-        efficiency.physical += u64::from(is_letter_or_digit_key(key.0));
+        record.physical = record.physical.saturating_add(1);
+        let entry = record.keys.entry(key.0).or_default();
+        *entry = entry.saturating_add(1);
+        efficiency.physical = efficiency
+            .physical
+            .saturating_add(u64::from(is_letter_or_digit_key(key.0)));
     }
-    record.output += sample.output as u64;
-    efficiency.output += sample.efficiency_output as u64;
+    record.output = record.output.saturating_add(sample.output as u64);
+    efficiency.output = efficiency
+        .output
+        .saturating_add(sample.efficiency_output as u64);
     true
 }
 
@@ -440,8 +458,10 @@ fn companion(config: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
+const MAX_TELEMETRY_BYTES: u64 = 64 * 1024 * 1024;
+
 fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> io::Result<T> {
-    match fs::read(path) {
+    match crate::profile::read_limited(path, MAX_TELEMETRY_BYTES) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error),
@@ -449,14 +469,32 @@ fn read<T: for<'a> Deserialize<'a> + Default>(path: &Path) -> io::Result<T> {
 }
 
 fn write(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::AtomicU64;
+
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
     let bytes = serde_json::to_vec_pretty(value).map_err(io::Error::other)?;
-    match fs::read(path) {
-        Ok(original) => crate::profile::save_file(path, &original, &bytes),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            crate::settings::create_new(path, &bytes)
-        }
-        Err(error) => Err(error),
+    let seq = TEMP_SEQ.fetch_add(1, Relaxed);
+    let temp = path.with_file_name(format!(
+        ".kikyo2-telemetry-{}-{seq}.tmp",
+        std::process::id()
+    ));
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
     }
+    let mut file = opts.open(&temp)?;
+    let written = file.write_all(&bytes);
+    drop(file);
+    let result = written.and_then(|()| fs::rename(&temp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
 }
 
 fn flush(path: &Path, value: &impl Serialize) -> bool {
@@ -495,7 +533,7 @@ pub(crate) fn settings(path: &Path, op: &str) -> io::Result<Value> {
                 .map_err(io::Error::other)?
                 .as_millis() as u64)
                 .max(controls.trace_id.saturating_add(1));
-            controls.trace_until = seconds() + 60;
+            controls.trace_until = seconds().saturating_add(60);
         }
         "statistics-trace-stop" => controls.trace_until = 0,
         "statistics-read" | "statistics-export" => (),
@@ -532,7 +570,8 @@ pub(crate) fn settings(path: &Path, op: &str) -> io::Result<Value> {
     };
     let status: ReportStatus = read(&companion(&path, "diagnostic-status.json"))?;
     let current = status.session == controls.trace_id && controls.trace_id != 0;
-    let waiting = controls.trace_id != 0 && seconds() <= controls.trace_id / 1000 + 62;
+    let waiting =
+        controls.trace_id != 0 && seconds() <= (controls.trace_id / 1000).saturating_add(62);
     Ok(
         json!({"statistics":stats.records, "enabled":controls.enabled,
             "tracing":controls.trace_until > seconds() && (!current || status.recording), "trace":trace, "export":export,

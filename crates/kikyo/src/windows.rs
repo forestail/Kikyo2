@@ -428,13 +428,12 @@ impl Runtime {
         let mut scan = event.scanCode as u16;
         let mut extended = event.flags & LLKHF_EXTENDED != 0;
         if scan == 0 {
-            let mapped = unsafe {
-                MapVirtualKeyExW(
-                    event.vkCode,
-                    MAPVK_VK_TO_VSC_EX,
-                    Focus::current().hkl as HKL,
-                )
+            let hkl = if self.focus.hkl != 0 {
+                self.focus.hkl
+            } else {
+                Focus::current().hkl
             };
+            let mapped = unsafe { MapVirtualKeyExW(event.vkCode, MAPVK_VK_TO_VSC_EX, hkl as HKL) };
             scan = mapped as u16 & 0xff;
             extended |= mapped & 0xff00 == 0xe000;
             if scan == 0 {
@@ -1046,11 +1045,17 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             let ime_method = ime_method.clone();
             let main_thread = MAIN_THREAD.load(Relaxed);
             thread::spawn(move || {
+                let mut last_published = ForegroundSample::default();
+                let mut idle_polls: u32 = 0;
                 while !stopping.load(Relaxed) {
                     let method = monitor_method(&ime_method);
                     if method == LiveIme::Always && !has_exclusions {
-                        if let Ok(mut sample) = foreground.write() {
-                            *sample = ForegroundSample::default();
+                        let default_sample = ForegroundSample::default();
+                        if last_published != default_sample
+                            && let Ok(mut sample) = foreground.write()
+                        {
+                            *sample = default_sample;
+                            last_published = default_sample;
                         }
                         thread::sleep(Duration::from_millis(40));
                         continue;
@@ -1068,13 +1073,24 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                         allowed,
                         method,
                     };
-                    if let Ok(mut sample) = foreground.write()
-                        && *sample != next
-                    {
-                        *sample = next;
-                        PostThreadMessageW(main_thread, WM_NULL, 0, 0);
+                    if next != last_published {
+                        idle_polls = 0;
+                        if let Ok(mut sample) = foreground.write() {
+                            *sample = next;
+                            last_published = next;
+                            PostThreadMessageW(main_thread, WM_NULL, 0, 0);
+                        }
+                    } else {
+                        idle_polls = idle_polls.saturating_add(1);
                     }
-                    thread::sleep(Duration::from_millis(12));
+                    let sleep_ms = if idle_polls < 20 {
+                        12
+                    } else if idle_polls < 60 {
+                        24
+                    } else {
+                        48
+                    };
+                    thread::sleep(Duration::from_millis(sleep_ms));
                 }
             })
         });

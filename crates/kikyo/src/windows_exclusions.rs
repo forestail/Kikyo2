@@ -81,18 +81,38 @@ impl WindowIdentity {
 #[derive(Default)]
 pub struct Exclusions {
     rules: Vec<Rule>,
-    executable: Option<(usize, u32, String)>,
+    needs_executable: bool,
+    needs_class: bool,
+    needs_title: bool,
+    /// Cached `(hwnd, pid, executable, class)` for the active foreground window.
+    cached: Option<(usize, u32, Option<String>, Option<String>)>,
 }
 
 impl Exclusions {
     pub fn new(rules: Vec<Rule>) -> Self {
+        let needs_executable = rules
+            .iter()
+            .any(|rule| matches!(rule, Rule::Executable(_) | Rule::Target(_)));
+        let needs_class = rules.iter().any(|rule| match rule {
+            Rule::Class(_) => true,
+            Rule::Target(rule) => !rule.class.is_empty(),
+            _ => false,
+        });
+        let needs_title = rules.iter().any(|rule| match rule {
+            Rule::Title(_) => true,
+            Rule::Target(rule) => !rule.title.is_empty(),
+            _ => false,
+        });
         Self {
             rules,
-            executable: None,
+            needs_executable,
+            needs_class,
+            needs_title,
+            cached: None,
         }
     }
 
-    /// Missing executable metadata is retried and leaves the target in passthrough.
+    /// Missing executable metadata is cached per window/pid and leaves the target in passthrough.
     pub fn allows(&mut self, hwnd: HWND) -> bool {
         if self.rules.is_empty() {
             return true;
@@ -102,41 +122,43 @@ impl Exclusions {
         }
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
-        let mut target = WindowIdentity::default();
+        let window_key = hwnd as usize;
         if self
-            .rules
-            .iter()
-            .any(|rule| matches!(rule, Rule::Executable(_) | Rule::Target(_)))
+            .cached
+            .as_ref()
+            .is_none_or(|(window, cached_pid, _, _)| *window != window_key || *cached_pid != pid)
         {
-            if self
-                .executable
-                .as_ref()
-                .is_none_or(|(window, cached, _)| *window != hwnd as usize || *cached != pid)
-            {
-                self.executable = process_path(pid).map(|path| (hwnd as usize, pid, path));
-            }
-            let Some((_, _, path)) = &self.executable else {
+            let executable = if self.needs_executable {
+                process_path(pid)
+            } else {
+                None
+            };
+            let class = if self.needs_class {
+                let mut buffer = [0u16; 256];
+                let count =
+                    unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
+                (count != 0)
+                    .then(|| String::from_utf16_lossy(&buffer[..count as usize]).to_lowercase())
+            } else {
+                None
+            };
+            self.cached = Some((window_key, pid, executable, class));
+        }
+        let (_, _, cached_exe, cached_class) = self.cached.as_ref().expect("cache populated");
+        let mut target = WindowIdentity::default();
+        if self.needs_executable {
+            let Some(path) = cached_exe else {
                 return false;
             };
             target.executable = Some(path.clone());
         }
-        if self.rules.iter().any(|rule| match rule {
-            Rule::Class(_) => true,
-            Rule::Target(rule) => !rule.class.is_empty(),
-            _ => false,
-        }) {
-            let mut buffer = [0u16; 256];
-            let count = unsafe { GetClassNameW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32) };
-            if count == 0 {
+        if self.needs_class {
+            let Some(class) = cached_class else {
                 return false;
-            }
-            target.class = String::from_utf16_lossy(&buffer[..count as usize]).to_lowercase();
+            };
+            target.class = class.clone();
         }
-        if self.rules.iter().any(|rule| match rule {
-            Rule::Title(_) => true,
-            Rule::Target(rule) => !rule.title.is_empty(),
-            _ => false,
-        }) {
+        if self.needs_title {
             let len = unsafe { GetWindowTextLengthW(hwnd) };
             let mut title = vec![0u16; len as usize + 1];
             let count = unsafe { GetWindowTextW(hwnd, title.as_mut_ptr(), title.len() as i32) };
@@ -178,6 +200,14 @@ fn process_path(pid: u32) -> Option<String> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
             return None;
+        }
+        let mut stack_buf = [0u16; 1024];
+        let mut len = stack_buf.len() as u32;
+        if QueryFullProcessImageNameW(process, 0, stack_buf.as_mut_ptr(), &mut len) != 0 {
+            CloseHandle(process);
+            return Some(normalize_path(&String::from_utf16_lossy(
+                &stack_buf[..len as usize],
+            )));
         }
         let mut buffer = vec![0u16; 32_768];
         let mut len = buffer.len() as u32;

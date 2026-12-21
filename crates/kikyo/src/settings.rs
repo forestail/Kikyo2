@@ -693,6 +693,9 @@ fn handle(
         *original = fs::read_to_string(path)?;
         return Ok(json!({"startup":startup,"text":original,"path":path,"windows":cfg!(windows)}));
     }
+    if !matches!(op, "preview" | "save") {
+        return Err(format!("unknown operation: {op}").into());
+    }
     let text = request["text"].as_str().ok_or("missing settings")?;
     let report = inspect(path, text)?;
     if op == "save" {
@@ -757,7 +760,12 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
     let mut capturing = false;
     let mut resident_enabled: Option<bool> = None;
     let mut resident_layout: Option<String> = None;
-    let mut context = wry::WebContext::new(Some(std::env::temp_dir().join("Kikyo2-WebView")));
+    let webview_dir = default_path()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| dir.join("WebView")))
+        .unwrap_or_else(|| std::env::temp_dir().join("Kikyo2-WebView"));
+    let mut context = wry::WebContext::new(Some(webview_dir));
+    let initial_load = std::sync::atomic::AtomicBool::new(true);
     let view = wry::WebViewBuilder::new_with_web_context(&mut context)
         .with_html(
             include_str!("settings.html").replace(
@@ -766,7 +774,11 @@ pub fn run(path: PathBuf, resident: bool) -> Result<()> {
                     .encode(include_bytes!("../assets/kikyo2.ico")),
             ),
         )
-        .with_navigation_handler(|url| url == "about:blank" || url.starts_with("data:text/html"))
+        .with_navigation_handler(move |url| {
+            url == "about:blank"
+                || (url.starts_with("data:text/html")
+                    && initial_load.swap(false, std::sync::atomic::Ordering::Relaxed))
+        })
         .with_ipc_handler(move |msg| {
             let _ = proxy.send_event(msg.body().clone());
         })

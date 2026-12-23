@@ -938,6 +938,30 @@
       tab-size: 4;
     }
 
+    .definition-issue {
+      border: 1px solid var(--danger-border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      background: var(--danger-soft);
+      color: var(--danger-hover);
+      overflow-wrap: anywhere;
+    }
+
+    .definition-issue pre {
+      white-space: pre-wrap;
+      margin: 6px 0;
+    }
+
+    .select[aria-invalid="true"] {
+      border-color: var(--danger);
+      background: var(--danger-soft);
+    }
+
+    .textarea-table::selection {
+      color: var(--danger-hover);
+      background: var(--danger-border);
+    }
+
     .textarea-ini {
       height: calc(100vh - 300px);
       min-height: 260px;
@@ -3258,6 +3282,8 @@
     let tableEditorMode = "visual";
     let selectedCellKey = null;
     let pendingJumpTarget = null;
+    let jumpToDefinitionIssue = null;
+    let definitionRecoveryPage = null;
     let tableScrollTop = 0;
     let specialKeysOpen = false;
     let aboutInfo = null;
@@ -3518,12 +3544,13 @@
       }
       if (r.error) {
         message(r.error, "error");
-        $("#save").disabled = original === text;
+        $("#save").disabled = original === text || Boolean(report?.definitionError);
         if (page !== "advanced" && page !== "exclusions" && page !== "about") draw();
         return;
       }
       if ("text" in r) {
         timingEdit = shiftEdit = undefined;
+        definitionRecoveryPage = null;
         tableBase = undefined;
         text = original = r.text;
         windows = r.windows;
@@ -3559,7 +3586,11 @@
         original = pending;
         timingEdit = shiftEdit = undefined;
       }
-      $("#save").disabled = original === text;
+      if (r.definitionSaved && !report.definitionError && definitionRecoveryPage) {
+        if (page === "layout") page = definitionRecoveryPage;
+        definitionRecoveryPage = null;
+      }
+      $("#save").disabled = original === text || Boolean(report.definitionError);
       updateSidebarMeta();
       if (report.definitionError) {
         message(report.definitionError, "error");
@@ -3770,7 +3801,7 @@
       baseline = report.definition,
       confirmed = false,
     ) {
-      if (waiting) return;
+      if (waiting || (baseline.raw && baseline === report.definition)) return;
       const op = report.definition.kky ? "write-definition" : "save-definition-as";
       if (
         tableDirty() &&
@@ -3794,6 +3825,7 @@
           definitionPath: report.layout.path,
           original: baseline.original,
           sourceKky: baseline.kky,
+          raw: Boolean(baseline.raw),
         }),
       );
     }
@@ -3907,10 +3939,6 @@
 
     const FUNCTION_KEY_TARGETS = [
       ...FUNCTION_KEY_SOURCES,
-      "拡張1",
-      "拡張2",
-      "拡張3",
-      "拡張4",
       "Capsロック",
       "かなロック",
       "英",
@@ -4416,6 +4444,45 @@
     }
 
     /* ==================== PAGE: LAYOUT ==================== */
+    function showDefinitionIssue(parent, linkToEditor = false) {
+      if (!report?.definitionError) return;
+      const issue = report.definitionIssue;
+      const notice = el(parent, "div", { class: "definition-issue", role: "alert" });
+      el(notice, "div", {}, issue
+        ? `定義ファイルの ${issue.line} 行目: ${issue.message}`
+        : report.definitionError);
+      if (issue?.text) el(notice, "pre", {}, issue.text);
+      if (report.definition && (linkToEditor || issue?.editorLine)) {
+        const button = el(notice, "button", { class: "btn btn-sm" }, "配列定義を編集…");
+        button.onclick = () => {
+          if (page !== "layout") definitionRecoveryPage = page;
+          jumpToDefinitionIssue = { line: issue?.editorLine };
+          tableEditorMode = "text";
+          page = "layout";
+          draw();
+        };
+      }
+    }
+
+    function focusDefinitionIssue(editor) {
+      if (!jumpToDefinitionIssue) return;
+      const target = jumpToDefinitionIssue;
+      jumpToDefinitionIssue = null;
+      requestAnimationFrame(() => {
+        editor.scrollIntoView({ block: "nearest" });
+        editor.focus({ preventScroll: true });
+        const rows = editor.value.split("\n");
+        const line = target.section
+          ? rows.findIndex((row) => row.trim() === target.section) + 1
+          : !tableDirty() && target.line;
+        if (line) {
+          const start = rows.slice(0, line - 1).join("\n").length + (line > 1 ? 1 : 0);
+          editor.setSelectionRange(start, start + (rows[line - 1]?.length || 0));
+          editor.scrollTop = (line - 1) * (parseFloat(getComputedStyle(editor).lineHeight) || 20);
+        }
+      });
+    }
+
     function drawLayoutPage(id, ids) {
       const { inner } = pageFrame(
         "配列設定",
@@ -4498,6 +4565,7 @@
         () => discardTable() && send("new-definition");
       const path = get("layout", id);
       el(defRow, "div", { class: "path-box" }, report?.layout?.path ?? (path || "（内蔵配列）"));
+      showDefinitionIssue(defRow);
 
       // Collapsible layout management
       const management = el(card, "details", {
@@ -4647,6 +4715,27 @@
         const edHead = el(editorCard, "div", { class: "card-header" });
         const edHeadText = el(edHead, "div", { class: "card-header-text" });
         const edTitle = el(edHeadText, "h2", { class: "card-title" }, "キー配列・シフト面");
+        if (tableBase.raw) {
+          const body = el(editorCard, "div", { class: "card-body" });
+          const editor = el(body, "textarea", {
+            class: "textarea textarea-table",
+            "aria-label": "定義ファイルの全内容",
+            "aria-invalid": "true",
+            spellcheck: false,
+            value: tableDraft,
+          });
+          const foot = el(editorCard, "div", { class: "card-footer" });
+          const save = el(foot, "button", { class: "btn btn-primary" },
+            tableBase.kky ? "定義ファイルに保存" : ".kky として別名保存…");
+          save.disabled = !tableDirty();
+          editor.oninput = () => {
+            tableDraft = editor.value.replace(/\n/g, tableBase.table.includes("\r\n") ? "\r\n" : "\n");
+            save.disabled = !tableDirty();
+          };
+          save.onclick = () => writeOptions(tableBase.options, tableDraft, tableBase);
+          focusDefinitionIssue(editor);
+          return;
+        }
         const dirtyBadge = makeBadge(edTitle, "未保存の変更", "warning");
         dirtyBadge.hidden = !tableDirty();
         const guide = buildMatrixGuide(report.keymapLayout);
@@ -5825,7 +5914,7 @@
                   list,
                   "div",
                   { class: "fkey-empty" },
-                  "機能キーの割当はまだありません。下のボタンから追加できます（例: 左Alt → 拡張1）。",
+                  "機能キーの割当はまだありません。下のボタンから追加できます。",
                 );
               }
 
@@ -5845,7 +5934,7 @@
                   class: "input",
                   list: "kikyo-fkey-targets",
                   value: entry.to,
-                  placeholder: "置換先キー（例: 拡張1）",
+                  placeholder: "置換先キー（例: Enter）",
                   "aria-label": "置換先キー",
                 });
                 fromInput.oninput = () => {
@@ -6234,6 +6323,8 @@
           });
           activeTextarea = editor;
           editor.value = tableDraft;
+          if (report.definitionIssue?.editorLine) editor.setAttribute("aria-invalid", "true");
+          focusDefinitionIssue(editor);
 
           let toolbarSyncTimer = null;
           let lastToolbarSignature = "";
@@ -7190,15 +7281,15 @@
         labelFor(id, ids),
       );
       inner.classList.add("timing-page");
-      if (!report?.definition || report.definitionError) {
+      if (report?.definitionError) showDefinitionIssue(inner, true);
+      if (!report?.timingBase) {
+        if (report?.definitionError) return;
         const empty = el(inner, "section", { class: "card" });
         el(
           empty,
           "div",
           { class: "empty-state" },
-          report?.definitionError
-            ? "定義ファイルにエラーがあるため表示できません。"
-            : report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
+          report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
         );
         return;
       }
@@ -7270,7 +7361,7 @@
         const foot = el(card, "div", { class: "card-footer" });
         const write = el(foot, "button", { class: "btn btn-sm btn-subtle" },
           report.definition.kky ? "定義ファイルに設定値を書き込む…" : ".kky として別名保存…");
-        write.disabled = inputs.some((input) => !input.validity.valid);
+        write.disabled = report.definition.raw || inputs.some((input) => !input.validity.valid);
         write.onclick = () => confirmSettingWrite(inner, "timing", "timing.mode", { ...values }, timingLabel, timingDisplay);
         if (timingEdit.focus) {
           timingEdit.focus = false;
@@ -7324,15 +7415,17 @@
         "文字キーと親指キーの連続シフトを、配列ごとに設定できます。",
         labelFor(id, ids),
       );
-      if (!report?.definition || report.definitionError) {
+      if (report?.definitionError && (!report.thumbErrors || report.definitionIssue)) {
+        showDefinitionIssue(inner, true);
+      }
+      if (!report?.characterBase) {
+        if (report?.definitionError) return;
         const empty = el(inner, "section", { class: "card" });
         el(
           empty,
           "div",
           { class: "empty-state" },
-          report?.definitionError
-            ? "定義ファイルにエラーがあるため表示できません。"
-            : report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
+          report?.unregistered ? "配列を登録してください。" : "配列設定を読み込んでいます…",
         );
         return;
       }
@@ -7359,12 +7452,13 @@
           };
           const write = el(parent, "button", { class: "btn btn-sm btn-subtle" },
             report.definition.kky ? "定義ファイルに設定値を書き込む…" : ".kky として別名保存…");
+          write.disabled = Boolean(report.definition.raw);
           write.onclick = () => confirmSettingWrite(inner, prefix, primary, changes, label, display, title);
           el(parent, "span", { class: "setting-hint" }, "保存すると、この登録に適用されます。");
           return;
         }
         const edit = el(parent, "button", { class: "btn btn-sm btn-subtle" },
-          custom ? "編集" : "この設定を調整");
+          report.thumbErrors?.[prefix.split(".")[1]] ? "問題の設定を編集" : custom ? "編集" : "この設定を調整");
         edit.onclick = () => {
           const [start, end] = bounds(id);
           const key = "override." + prefix;
@@ -7456,6 +7550,7 @@
       };
       const thumbKeyLabels = new Map([
         ["none", "無効"],
+        ["space", "Space"],
         ["henkan", "変換"],
         ["muhenkan", "無変換"],
         ["extended1", "拡張1"],
@@ -7485,7 +7580,8 @@
         const head = el(card, "div", { class: "card-header" });
         const titleEl = el(head, "h2", { class: "card-title" }, title);
         const body = el(card, "div", { class: "card-body" });
-        if (!report.thumbPlanes.includes(slot)) {
+        const issue = report.thumbErrors?.[slot];
+        if (!report.thumbPlanes.includes(slot) && !issue) {
           makeBadge(titleEl, "無効", "");
           el(body, "p", { class: "setting-hint" }, "対応する親指シフト面が定義されていません。");
           continue;
@@ -7498,6 +7594,28 @@
         const custom = Boolean(override);
         const baseLabel = baseSourceLabel[report.thumbBase[slot]];
         const editing = isEditing(prefix);
+        if (issue) {
+          const explanation = issue.message.includes("has no physical function-key source")
+            ? `「${thumbKeyLabel(value.key)}」に対応する物理キーがありません。親指キーで物理キーを選ぶか、配列定義の［機能キー］で割り当ててください。`
+            : issue.message.includes("cannot use tap=native")
+              ? "拡張仮想キーの単打は「無出力」または「スペースキー」を選んでください。"
+              : issue.message.includes("another thumb slot already uses this key")
+                ? "同じ物理キーが別の親指シフトに割り当てられています。別のキーを選んでください。"
+                : issue.message;
+          const warning = el(body, "div", { class: "definition-issue", role: "alert" });
+          el(warning, "strong", {}, thumbFields[issue.field][0] + " · " + thumbFields[issue.field][1](value[issue.field]));
+          el(warning, "div", {}, explanation);
+          if (issue.message.includes("function-key source") || !report.thumbPlanes.includes(slot)) {
+            el(warning, "button", { class: "btn btn-sm" }, "配列定義を編集…").onclick = () => {
+              definitionRecoveryPage = page;
+              jumpToDefinitionIssue = issue.message.includes("function-key source")
+                ? { section: "[機能キー]" } : { line: report.definitionIssue?.editorLine };
+              tableEditorMode = "text";
+              page = "layout";
+              draw();
+            };
+          }
+        }
 
         makeBadge(
           titleEl,
@@ -7556,10 +7674,13 @@
         const { select: keySelect } = selectField(
           body,
           "親指キー",
-          thumbKeyOptions,
+          thumbKeyOptions.some(([key]) => key === draft.key)
+            ? thumbKeyOptions : [...thumbKeyOptions, [draft.key, thumbKeyLabel(draft.key)]],
           draft.key,
-          (key) => update({ key }),
+          (key) => update(/^extended[1-4]$/.test(key) && draft.tap === "native"
+            ? { key, tap: "none", repeat: "false" } : { key }),
         );
+        if (issue?.field === "key") keySelect.setAttribute("aria-invalid", "true");
         focusShiftInput(keySelect);
 
         if (draft.key !== "none") {
@@ -7584,7 +7705,7 @@
             select.add(legacy);
           }
           if (draft.mode !== "prefix") {
-            selectField(
+            const { select: tapSelect } = selectField(
               body,
               "単打の出力",
               thumbTapLabels,
@@ -7595,6 +7716,7 @@
                   repeat: tap === "none" ? "false" : draft.repeat,
                 }),
             );
+            if (issue?.field === "tap") tapSelect.setAttribute("aria-invalid", "true");
             if (draft.tap !== "none") {
               selectField(
                 body,

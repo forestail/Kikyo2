@@ -166,6 +166,7 @@ fn is_kky(path: &Path) -> bool {
 
 struct DefinitionParts<'a> {
     table: String,
+    source_lines: Vec<usize>,
     hidden: Vec<(usize, &'a str)>,
     profile_comments: Vec<&'a str>,
     options: serde_json::Map<String, Value>,
@@ -174,19 +175,20 @@ struct DefinitionParts<'a> {
 fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
     let mut options = serde_json::Map::new();
     let mut table = String::new();
+    let mut source_lines = Vec::new();
     let mut hidden = Vec::new();
     let mut profile_comments = Vec::new();
     let mut section = false;
     let mut visible_lines = 0;
     let mut in_profile = false;
-    let mut lines = definition.split_inclusive('\n').peekable();
-    while let Some(line) = lines.next() {
+    let mut lines = definition.split_inclusive('\n').enumerate().peekable();
+    while let Some((index, line)) = lines.next() {
         let trimmed = line.trim();
         if kky
             && trimmed.is_empty()
             && lines
                 .peek()
-                .is_some_and(|next| next.trim() == PROFILE_SECTION)
+                .is_some_and(|(_, next)| next.trim() == PROFILE_SECTION)
         {
             continue;
         }
@@ -205,6 +207,7 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
             }
         } else if section && !trimmed.starts_with(';') {
             table.push_str(line);
+            source_lines.push(index + 1);
             visible_lines += 1;
         } else {
             hidden.push((visible_lines, line));
@@ -212,6 +215,7 @@ fn split_definition(definition: &str, kky: bool) -> DefinitionParts<'_> {
     }
     DefinitionParts {
         table,
+        source_lines,
         hidden,
         profile_comments,
         options,
@@ -231,7 +235,7 @@ fn inspect(path: &Path, text: &str) -> Result<Value> {
             );
         }
     };
-    let effective = snapshot.inspect();
+    let mut report = snapshot.inspect_settings();
     let keymap_layout = snapshot.keyboard_map().ok().map(|map| {
         let matrix: Vec<Value> = map
             .matrix_entries()
@@ -262,13 +266,47 @@ fn inspect(path: &Path, text: &str) -> Result<Value> {
         })
     });
     let (path, bytes) = snapshot.definition();
-    let mut report =
-        effective.unwrap_or_else(|error| json!({"layout":{"path":path},"definitionError":error}));
+    if report["layout"].is_null() {
+        report["layout"] = json!({"path":path});
+    }
     if let Some(layout) = keymap_layout {
         report["keymapLayout"] = layout;
     }
-    let definition = kikyo_core::legacy::decode(bytes)?;
-    let DefinitionParts { table, options, .. } = split_definition(&definition, is_kky(path));
+    let definition = match kikyo_core::legacy::decode(bytes) {
+        Ok(definition) => definition,
+        Err(error) => {
+            report["definitionError"] = json!(format!("{}: {error}", path.display()));
+            return Ok(report);
+        }
+    };
+    let DefinitionParts {
+        mut table,
+        options,
+        source_lines,
+        ..
+    } = split_definition(&definition, is_kky(path));
+    let mut raw = false;
+    if let Some((line, detail)) = report["definitionError"]
+        .as_str()
+        .and_then(|error| error.strip_prefix(&format!("{}: ", path.display())))
+        .and_then(|error| {
+            let (line, rest) = error.split_once(':')?;
+            let (_, detail) = rest.split_once(": ")?;
+            Some((line.parse::<usize>().ok()?, detail))
+        })
+    {
+        let table_line = source_lines.iter().position(|&source| source == line);
+        raw = table_line.is_none();
+        report["definitionIssue"] = json!({
+            "line": line,
+            "editorLine": table_line.map(|index| index + 1).or(raw.then_some(line)),
+            "text": definition.lines().nth(line.saturating_sub(1)),
+            "message": detail,
+        });
+        if raw {
+            table = definition.into_owned();
+        }
+    }
     let mut keys = report["keymapKeys"]
         .take()
         .as_array()
@@ -276,11 +314,21 @@ fn inspect(path: &Path, text: &str) -> Result<Value> {
         .unwrap_or_default();
     keys.extend(["extended1", "extended2", "extended3", "extended4"].map(Value::from));
     report["definition"] = json!({
-        "table": table, "options": options, "kky": is_kky(path),
+        "table": table, "options": options, "kky": is_kky(path), "raw": raw,
         "keys": keys,
         "original": base64::engine::general_purpose::STANDARD.encode(bytes),
     });
     Ok(report)
+}
+
+fn requested_definition(request: &Value, original: &[u8], kky: bool) -> Result<String> {
+    if request["raw"] == true {
+        return Ok(request["table"]
+            .as_str()
+            .ok_or("定義ファイルの内容がありません")?
+            .to_owned());
+    }
+    compose_definition(request, original, kky)
 }
 
 fn compose_definition(request: &Value, original: &[u8], kky: bool) -> Result<String> {
@@ -365,7 +413,7 @@ fn write_definition(path: &Path, settings: &str, request: &Value) -> Result<Path
     if *bytes != expected {
         return Err("定義ファイルが外部で変更されました。再読み込みしてください。".into());
     }
-    let definition = compose_definition(request, &expected, true)?;
+    let definition = requested_definition(request, &expected, true)?;
     *bytes = kikyo_core::legacy::encode_edit(&definition, &expected)
         .map_err(|_| "現在の文字コードで保存できません。.kky として別名保存してください。")?;
     snapshot.compile_definition()?;
@@ -639,7 +687,7 @@ fn handle(
                         .as_str()
                         .ok_or("元の定義ファイルがありません")?,
                 )?;
-                compose_definition(&request, &original, request["sourceKky"] == true)?
+                requested_definition(&request, &original, request["sourceKky"] == true)?
             };
             [b"\xef\xbb\xbf".as_slice(), definition.as_bytes()].concat()
         };
@@ -999,6 +1047,86 @@ mod tests {
         );
         fs::remove_file(source_path).unwrap();
         fs::remove_file(copy_path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_thumb_registration_preserves_controls_and_can_be_repaired() {
+        let dir = std::env::temp_dir().join(format!("kikyo-thumb-repair-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let layout = dir.join("custom.kky");
+        let config = dir.join("settings.ini");
+        fs::write(&layout, "[ローマ字シフト無し]\na\n[拡張親指シフト1]\n,b\n").unwrap();
+        let invalid = "active-layout=custom\n[layout.custom]\nlayout=custom.kky\noverride.thumb.ext1.key=extended1\noverride.thumb.ext1.mode=continuous\n";
+        let mut original = invalid.to_owned();
+        fs::write(&config, invalid).unwrap();
+        let preview = |text: &str| json!({"op":"preview","text":text}).to_string();
+        let result = handle(&config, &mut original, &preview(invalid), None).unwrap();
+        let report = &result["report"];
+        assert_eq!(report["thumbErrors"]["ext1"]["field"], "key");
+        assert!(
+            report["thumbErrors"]["ext1"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("no physical function-key source")
+        );
+        assert_eq!(report["thumb"]["ext1"]["value"]["key"], "extended1");
+        assert_eq!(report["thumbPlanes"], json!(["ext1"]));
+        assert!(!report["timingBase"].is_null());
+        assert!(
+            report["definition"]["keys"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("space"))
+        );
+
+        let fixed = invalid.replace("key=extended1", "key=space");
+        let result = handle(&config, &mut original, &preview(&fixed), None).unwrap();
+        assert!(result["report"]["definitionError"].is_null());
+        assert_eq!(result["report"]["thumb"]["ext1"]["value"]["key"], "space");
+        let save = json!({"op":"save","text":fixed}).to_string();
+        assert_eq!(
+            handle(&config, &mut original, &save, None).unwrap()["saved"],
+            true
+        );
+        assert_eq!(fs::read_to_string(&config).unwrap(), fixed);
+        fs::remove_file(layout).unwrap();
+        fs::remove_file(config).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn definition_errors_point_to_editable_source_lines() {
+        let dir = std::env::temp_dir().join(format!("kikyo-source-repair-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let layout = dir.join("custom.kky");
+        let config = dir.join("settings.ini");
+        let invalid_cell = "; title\n[ローマ字シフト無し]\n; comment\n\"a\n";
+        fs::write(&layout, invalid_cell).unwrap();
+        let report = inspect(&config, "layout=custom.kky\n").unwrap();
+        assert_eq!(report["definitionIssue"]["line"], 4);
+        assert_eq!(report["definitionIssue"]["editorLine"], 2);
+        assert_eq!(report["definitionIssue"]["text"], "\"a");
+        assert_eq!(report["definition"]["raw"], false);
+
+        let invalid_option = "[ローマ字シフト無し]\na\n\n[桔梗設定]\ncharacter.continuous=bad\n";
+        fs::write(&layout, invalid_option).unwrap();
+        let settings = "layout=custom.kky\n";
+        let report = inspect(&config, settings).unwrap();
+        assert_eq!(report["definitionIssue"]["editorLine"], 5);
+        assert_eq!(report["definition"]["raw"], true);
+        assert_eq!(report["definition"]["table"], invalid_option);
+        let request = json!({
+            "definitionPath": report["layout"]["path"],
+            "original": report["definition"]["original"],
+            "raw": true,
+            "table": invalid_option.replace("=bad", "=true"),
+        });
+        write_definition(&config, settings, &request).unwrap();
+        let repaired = inspect(&config, settings).unwrap();
+        assert!(repaired["definitionError"].is_null());
+        assert_eq!(repaired["character"]["continuous"]["value"], true);
+        fs::remove_file(layout).unwrap();
         fs::remove_dir(dir).unwrap();
     }
 

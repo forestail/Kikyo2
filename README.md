@@ -7,7 +7,7 @@
 **クロスプラットフォーム対応　Rust製・次世代日本語キーボード配列エミュレータ**
 
 <p>
-  <img src="https://img.shields.io/badge/Version-0.1.4-4F46E5?style=for-the-badge" alt="Version 0.1.4" />
+  <img src="https://img.shields.io/badge/Version-0.1.5-4F46E5?style=for-the-badge" alt="Version 0.1.5" />
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024%20Edition-181C32?style=for-the-badge&logo=rust&logoColor=white" alt="Rust 2024 Edition" /></a>
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS-312E81?style=for-the-badge" alt="Platform: Windows | macOS" />
   <img src="https://img.shields.io/badge/Formats-.kky%20%7C%20.yab%20%7C%20.bnz-059669?style=for-the-badge" alt="Supported Formats: .kky | .yab | .bnz" />
@@ -33,7 +33,7 @@
 
 物理キーの押下・離鍵をマイクロ秒精度の単調時刻で追跡し、**アクティブな配列に実在する定義だけ**を候補として探索することで、新下駄配列の高速ロールオーバーにおける誤結合や意図した同時打鍵の分解を抑えます。薙刀式 v17 の三打鍵・連続シフト・Space 単打／保持、さらには四打鍵以上の定義まで、すべて単一の認識経路で一貫して処理できます。
 
-### プラットフォーム対応状況（v0.1.4）
+### プラットフォーム対応状況（v0.1.5）
 
 | OS | アーキテクチャ | 現在のステータス |
 | :--- | :--- | :--- |
@@ -147,15 +147,17 @@
 
 ## 同梱配列とキーマップ
 
-配布パッケージには 14 種類の日本語配列と 2 種類の物理キーマップ見本を同梱しています（リポジトリでは `layout/` および `map/` に配置）。
+配布パッケージの `layout/` には、打ち方で分類した以下の配列定義 12 ファイルを同梱しています。
 
-| カテゴリ | 同梱ファイル | 対応形式 |
-| :--- | :--- | :---: |
-| **新下駄配列** | `新下駄配列.kky` / `新下駄配列かな.kky` / `新下駄.yab` / `sin-geta.yab` / `新下駄.bnz` | `.kky` `.yab` `.bnz` |
-| **薙刀式 v17 ベスト版** | `薙刀式配列v17ベスト版(JIS横書き).kky` / `薙刀式配列v17ベスト版(JIS縦書き).kky` | `.kky` |
-| **親指シフト系** | `NICOLA配列.kky` / `NICOLA.yab` / `飛鳥かな配列.kky` / `飛鳥123.bnz` | `.kky` `.yab` `.bnz` |
-| **その他の配列** | `大西配列.kky` / `Tomisuke配列.kky` / `シン蜂蜜小梅配列.kky` | `.kky` |
-| **物理キーマップ見本** | `map/jis106_sample.txt` / `map/us101_sample.txt`（内蔵: `JIS106` / `US101` / `AX`） | `.txt` |
+| 分類 | 同梱ファイル | 打ち方の特徴 | 作者・開発元と配列の解説 |
+| :--- | :--- | :--- | :--- |
+| **文字キー同時打鍵** | `新下駄配列.kky`<br>`新下駄配列かな.kky`<br>`薙刀式配列v17ベスト版(JIS横書き).kky`<br>`薙刀式配列v17ベスト版(JIS縦書き).kky` | 単打と同時押しを使い分ける。新下駄は文字キーの2打鍵、薙刀式は Space を使うシフトや3打鍵も使う。 | 山原コウ（kouy）氏の[新下駄配列の配列図と解説](https://kouy.exblog.jp/13627994/)<br>大岡俊彦氏の[薙刀式 v17 ベスト版と公式マニュアル](https://oookaworks.seesaa.net/article/519707171.html) |
+| **行段式の同時打鍵** | `かわせみ配列.kky`<br>`かわせみ配列+.kky` | 左手で五十音の行、右手で段を指定して同時に押す。 | ましゅー（semialt）氏の[かわせみ配列の配列図と打ち方](https://github.com/semialt/kawasemi) |
+| **親指シフト** | `NICOLA配列.kky`<br>`飛鳥かな配列.kky`<br>`シン蜂蜜小梅配列.kky` | 文字キーの単打、左親指との同時押し、右親指との同時押しを使い分ける。 | NICOLAは富士通の親指シフトをもとに日本語入力コンソーシアムが規格化。[富士通の親指シフト解説](https://fujitsu-pc.jp.fujitsu.com/platform/pc/product/peripheral/oshift/)<br>Ray氏の[飛鳥カナ配列の配列図と解説](https://ameblo.jp/asuka-layout/entry-10589277915.html)<br>141F氏の[シン蜂蜜小梅配列の取扱説明書](https://61degc.seesaa.net/article/484262020.html) |
+| **順次打鍵（前置・後置シフト）** | `新月配列.kky` | かなの前にシフトキーを打って別の面を選び、かなの後に濁点キーを打って濁音・半濁音・小書きを入力する。 | Tsuyoshi Nagamine氏の[新月配列の配列図と解説](https://shingetsu-layout.com/) |
+| **ローマ字入力向けの英字配列** | `大西配列.kky`<br>`Tomisuke配列.kky` | 母音と子音のキーを左右に分け、ローマ字を順に打つ。 | 大西拓磨氏の[大西配列の配列図と解説](https://o24.works/layout/)<br>とみすけ氏の[Tomisuke配列の配列図と解説](https://tomisuke.com/tomisuke-keyboard-layout/) |
+
+物理キーマップ見本は `map/jis106_sample.txt` と `map/us101_sample.txt` の2種類を同梱しています。アプリには `JIS106`、`US101`、`AX` の物理キーマップが内蔵されています。
 
 ---
 
@@ -324,7 +326,7 @@ Kikyo2/
 ├── crates/
 │   ├── kikyo-core/       # Pure Rust 同時打鍵判定コア・時間判定・旧配列パーサ（依存: encoding_rs / serde のみ）
 │   └── kikyo/            # Windows / macOS 常駐アダプター・トレイ・設定 UI (tao/wry)・統計/診断・移行 CLI
-├── layout/               # 配列定義ファイル（配布物には代表的な 14 配列を同梱）
+├── layout/               # 配列定義ファイル（配布物には 12 ファイルを同梱）
 ├── map/                  # 物理キーマップ見本（JIS106 / US101）
 ├── scripts/              # ポータブル ZIP・macOS .app・Windows インストーラー生成スクリプト
 └── doc/                  # 設計書・同時打鍵仕様・配列互換仕様・移行ガイド・機能対応表

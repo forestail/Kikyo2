@@ -841,14 +841,13 @@ pub struct ThumbChord {
 
 impl Layout<Cell> {
     /// Dedicated thumb keys take precedence over their matrix positions.
-    pub fn with_thumb_chords(&self, chords: &[ThumbChord]) -> Result<Self, Key> {
+    pub fn with_thumb_chords(&self, chords: &[ThumbChord]) -> Self {
         let reserved = |keys: &[Key]| chords.iter().any(|chord| keys.contains(&chord.key));
         let mut definitions: Vec<_> = self
             .legacy_definitions()
             .filter(|definition| !reserved(&definition.keys))
             .collect();
         for chord in chords {
-            let before = definitions.len();
             definitions.extend(
                 chord
                     .plane
@@ -865,9 +864,7 @@ impl Layout<Cell> {
                         definition
                     }),
             );
-            if definitions.len() == before {
-                return Err(chord.key);
-            }
+            // An empty plane still allows the configured thumb tap.
             definitions.push(Definition {
                 keys: vec![chord.key],
                 continuous: Vec::new(),
@@ -878,7 +875,7 @@ impl Layout<Cell> {
                 action: chord.tap.clone(),
             });
         }
-        Ok(Layout::build(definitions, true).expect("validated thumb chord definitions"))
+        Layout::build(definitions, true).expect("validated thumb chord definitions")
     }
 
     fn legacy_definitions(&self) -> impl Iterator<Item = Definition<Cell>> + '_ {

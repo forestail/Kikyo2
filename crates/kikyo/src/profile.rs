@@ -465,6 +465,14 @@ impl Snapshot {
     }
 
     pub(crate) fn inspect(&self) -> Result<Value, String> {
+        let report = self.inspect_settings();
+        match report["definitionError"].as_str() {
+            Some(error) => Err(error.to_owned()),
+            None => Ok(report),
+        }
+    }
+
+    pub(crate) fn inspect_settings(&self) -> Value {
         let mut report = json!({
             "registration": null,
             "thumb": {
@@ -474,8 +482,12 @@ impl Snapshot {
                 "ext2": setting(json!({"key":"none"}), "default", None)
             }
         });
-        self.compile_with(None, None, Some(&mut report), &new_jis_106())?;
-        Ok(report)
+        if let Err(error) = self.compile_with(None, None, Some(&mut report), &new_jis_106())
+            && report["definitionError"].is_null()
+        {
+            report["definitionError"] = json!(error);
+        }
+        report
     }
 
     fn compile_with(
@@ -621,7 +633,7 @@ impl Snapshot {
                 .map(|compiled| compiled.layout)
                 .map_err(|error| format!("{}: {error}", path.display()))
         };
-        let mut base = compile(section)?;
+        let base_section = section;
         let mut thumbs: Vec<Thumb> = Vec::new();
         let mut chord_thumbs = Vec::new();
         let mut virtual_thumbs = std::collections::BTreeSet::new();
@@ -672,6 +684,27 @@ impl Snapshot {
                     thumb.at.column
                 )
             };
+            describe_thumb(None);
+            macro_rules! thumb_try {
+                ($result:expr, $field:literal) => {
+                    match $result {
+                        Ok(value) => value,
+                        Err(error) => {
+                            let Some(report) = report.as_deref_mut() else {
+                                return Err(error);
+                            };
+                            if report["definitionError"].is_null() {
+                                report["definitionError"] = json!(error);
+                            }
+                            report["thumbErrors"][thumb.slot] = json!({
+                                "field": $field,
+                                "message": error,
+                            });
+                            continue;
+                        }
+                    }
+                };
+            }
             let virtual_source = if inherited {
                 document.inherited_extended_thumb_source(&thumb.key, thumb.at)
             } else {
@@ -686,7 +719,8 @@ impl Snapshot {
                         path.display()
                     ))
                 }
-            })?;
+            });
+            let virtual_source = thumb_try!(virtual_source, "key");
             let key = virtual_source.or_else(|| map.key_named(&thumb.key));
             if kind == "default" && key.is_none() {
                 describe_thumb(Some("missing-physical-source"));
@@ -702,10 +736,16 @@ impl Snapshot {
                 describe_thumb(Some("missing-physical-source"));
                 continue;
             }
-            let key = key.ok_or_else(|| at("unknown or unsupported thumb key on the JIS map"))?;
+            let key = thumb_try!(
+                key.ok_or_else(|| at("unknown or unsupported thumb key on the keyboard map")),
+                "key"
+            );
             if virtual_source.is_some() {
                 if thumb.tap == ThumbTap::Native {
-                    return Err(at("an extended virtual thumb cannot use tap=native"));
+                    thumb_try!(
+                        Err::<(), _>(at("an extended virtual thumb cannot use tap=native")),
+                        "tap"
+                    );
                 }
                 #[cfg(target_os = "macos")]
                 if !crate::macos::supports_virtual_thumb(key) {
@@ -713,33 +753,45 @@ impl Snapshot {
                         describe_thumb(Some("unsupported-physical-source"));
                         continue;
                     }
-                    return Err(at(
-                        "this physical source is not supported for extended thumbs on macOS",
-                    ));
+                    thumb_try!(
+                        Err::<(), _>(at(
+                            "this physical source is not supported for extended thumbs on macOS",
+                        )),
+                        "key"
+                    );
                 }
                 virtual_thumbs.insert(key);
             }
             if thumbs.iter().any(|other| key == other.key)
                 || chord_thumbs
                     .iter()
-                    .any(|(other, _): &(ThumbChord, _)| key == other.key)
+                    .any(|other: &ThumbChord| key == other.key)
             {
                 if kind == "default" {
                     describe_thumb(Some("key-in-use"));
                     continue;
                 }
-                return Err(at("another thumb slot already uses this key"));
+                thumb_try!(
+                    Err::<(), _>(at("another thumb slot already uses this key")),
+                    "key"
+                );
             }
-            let plane = document
-                .compile(&section, map, continuous && thumb.mode != ThumbMode::Prefix)
-                .map_err(|error| at(&format!("thumb plane [{section}]: {error}")))?
-                .layout;
+            let plane = thumb_try!(
+                document
+                    .compile(&section, map, continuous && thumb.mode != ThumbMode::Prefix)
+                    .map_err(|error| if document.section(&section).is_some() {
+                        format!("{}: {error}", path.display())
+                    } else {
+                        at(&format!("thumb plane [{section}]: {error}"))
+                    }),
+                "key"
+            )
+            .layout;
             let tap = match thumb.tap {
                 ThumbTap::None => None,
                 ThumbTap::Native => Some(key),
                 ThumbTap::Space => Some(space),
             };
-            describe_thumb(None);
             if matches!(thumb.mode, ThumbMode::Chord | ThumbMode::Continuous) {
                 let tap = tap.map_or(Cell::Suppress, |key| {
                     Cell::Sequence(vec![KeyStroke {
@@ -747,16 +799,13 @@ impl Snapshot {
                         mods: Modifiers::default(),
                     }])
                 });
-                chord_thumbs.push((
-                    ThumbChord {
-                        key,
-                        plane,
-                        tap,
-                        repeat: thumb.repeat,
-                        continuous: thumb.mode == ThumbMode::Continuous,
-                    },
-                    (origin, thumb.at),
-                ));
+                chord_thumbs.push(ThumbChord {
+                    key,
+                    plane,
+                    tap,
+                    repeat: thumb.repeat,
+                    continuous: thumb.mode == ThumbMode::Continuous,
+                });
                 continue;
             }
             thumbs.push(Thumb {
@@ -767,26 +816,17 @@ impl Snapshot {
                 plane: Some(plane),
             });
         }
+        let mut base = compile(base_section)?;
         if !chord_thumbs.is_empty() {
-            let (chords, locations): (Vec<_>, Vec<_>) = chord_thumbs.into_iter().unzip();
-            let add_chords = |plane: &Layout<Cell>| {
-                plane.with_thumb_chords(&chords).map_err(|key| {
-                    let (origin, at) =
-                        locations[chords.iter().position(|chord| chord.key == key).unwrap()];
-                    format!(
-                        "{}: {}:{}: thumb chord plane has no usable target",
-                        origin.display(),
-                        at.line,
-                        at.column
-                    )
-                })
-            };
-            base = add_chords(&base)?;
+            base = base.with_thumb_chords(&chord_thumbs);
             for thumb in thumbs
                 .iter_mut()
                 .filter(|thumb| thumb.mode == ThumbMode::Held)
             {
-                thumb.plane = thumb.plane.as_ref().map(add_chords).transpose()?;
+                thumb.plane = thumb
+                    .plane
+                    .as_ref()
+                    .map(|plane| plane.with_thumb_chords(&chord_thumbs));
             }
         }
         let ime_keys: BTreeMap<_, _> = document
@@ -1360,6 +1400,54 @@ mod tests {
         Snapshot::File {
             path: PathBuf::from(path),
             bytes: format!("{CELLS}{directives}").into_bytes(),
+        }
+    }
+
+    #[test]
+    fn extended_thumb_chords_can_be_configured_before_cells_are_filled() {
+        let map = new_jis_106();
+        let space = map.key_named("space").unwrap();
+        let one = map.key_named("1").unwrap();
+        for mode in ["chord", "continuous"] {
+            for (row, expected) in [(",,", 'a'), ("z,,", 'z')] {
+                let selection = snapshot(
+                    "extended.kky",
+                    &format!(
+                        "[拡張親指シフト1]\n{row}\n{A}thumb.ext1.key=space\nthumb.ext1.mode={mode}\nthumb.ext1.tap=native\n"
+                    ),
+                );
+                let report = selection.inspect().unwrap();
+                assert_eq!(report["thumbPlanes"], json!(["ext1"]));
+                assert_eq!(report["thumb"]["ext1"]["value"]["mode"], mode);
+                let tuning = selection.compile().unwrap();
+                let mut engine = Engine::new(tuning.base, tuning.timing, ACTIVE);
+                let mut output = Vec::new();
+                for (ms, event) in [
+                    (0, Input::Down(space)),
+                    (5, Input::Down(one)),
+                    (12, Input::Clock),
+                    (15, Input::Up(one)),
+                    (20, Input::Up(space)),
+                    (100, Input::Down(space)),
+                    (120, Input::Up(space)),
+                    (150, Input::Clock),
+                ] {
+                    for decision in engine.step(ms * 1000, ACTIVE, event).unwrap().decisions {
+                        let Cell::Sequence(strokes) =
+                            &engine.layout().definition(decision.definition).action
+                        else {
+                            panic!("expected a key sequence");
+                        };
+                        output.extend(strokes.iter().map(|stroke| stroke.key.clone()));
+                    }
+                }
+                let tap = KeySpec::Scancode(0x39, false);
+                if row == ",," {
+                    assert_eq!(output, [KeySpec::Char(expected), tap.clone(), tap]);
+                } else {
+                    assert_eq!(output, [KeySpec::Char(expected), tap]);
+                }
+            }
         }
     }
 

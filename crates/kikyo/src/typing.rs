@@ -262,6 +262,7 @@ impl Typing {
             requested,
             accepted,
             os_error: None,
+            windows_input: None,
         });
     }
 

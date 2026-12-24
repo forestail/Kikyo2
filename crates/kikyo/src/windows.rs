@@ -12,7 +12,7 @@ use crate::profile::{LiveIme, Planes, Selection, Updates};
 use crate::typing::Typing;
 use crate::windows_exclusions::{Exclusions, Rule};
 use crate::windows_tray::Tray;
-use kikyo_core::legacy::{KeySpec, Modifiers, physical_key};
+use kikyo_core::legacy::{KeySpec, KeyStroke, Modifiers, physical_key};
 use kikyo_core::{Context, Input, Key};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::{Console::*, LibraryLoader::*};
@@ -28,6 +28,8 @@ const IMC_GETOPENSTATUS: usize = 5;
 const IMC_SETOPENSTATUS: usize = 6;
 const IMC_GETCONVERSIONMODE: usize = 1;
 const JAPANESE: u16 = 0x0411;
+// Allow the IME to establish the first composition before modifying it.
+const INITIAL_KANA_MARK_DELAY: Duration = Duration::from_millis(100);
 const PHYSICAL_SHIFTS: [Key; 2] = [physical_key(0x2a, false), physical_key(0x36, false)];
 const MODIFIERS: [(u16, Key); 6] = [
     (VK_LCONTROL, physical_key(0x1d, false)),
@@ -274,6 +276,8 @@ struct Runtime {
     native_shift_letters: BTreeSet<Key>,
     out: Vec<Output>,
     batches_in_flight: usize,
+    pending_kana_mark: bool,
+    first_output_in_ime_context: bool,
     pointer_hook_available: bool,
 }
 
@@ -302,6 +306,8 @@ impl Runtime {
             native_shift_letters: BTreeSet::new(),
             out: Vec::new(),
             batches_in_flight: 0,
+            pending_kana_mark: false,
+            first_output_in_ime_context: true,
             pointer_hook_available: true,
         }
     }
@@ -334,6 +340,9 @@ impl Runtime {
             // The selected definition determines the output style.
             && (self.settings.ime == LiveIme::Always || mode != Mode::Off);
         if self.focus != focus || self.mode != mode || enabled != self.context.enabled {
+            if self.focus != focus || (self.mode == Mode::Off && mode != Mode::Off) {
+                self.first_output_in_ime_context = true;
+            }
             let restore_shift = self.focus == focus
                 && self.mode == Mode::Off
                 && mode != Mode::Off
@@ -416,11 +425,20 @@ impl Runtime {
     }
 
     fn invalidate_sequential_input(&mut self) {
+        // Injected input can be a side effect of IME processing the base kana.
+        // A pending mark alone does not make it a sequential-layout boundary.
         if self.typing.has_sequential_shifts() {
-            self.out.clear();
-            self.typing.cancel_layers();
-            self.context.generation = self.context.generation.wrapping_add(1);
+            self.invalidate_queued_input("sequential_input_invalidated");
         }
+    }
+
+    fn invalidate_queued_input(&mut self, cause: &'static str) {
+        let discarded = self.out.len();
+        self.out.clear();
+        self.typing.cancel_layers();
+        self.context.generation = self.context.generation.wrapping_add(1);
+        self.typing
+            .adapter(self.now(), self.context, cause, discarded, 0);
     }
 
     fn keyboard(&mut self, event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
@@ -502,7 +520,8 @@ impl Runtime {
                 if deferred.native_repeat {
                     // The first tap preserves ordering. Once sent, the next
                     // physical repeat starts a native hold through key-up.
-                    if self.out.is_empty() && self.batches_in_flight == 0 {
+                    if self.out.is_empty() && self.batches_in_flight == 0 && !self.pending_kana_mark
+                    {
                         self.deferred.remove(&key);
                         self.native_editing.insert(key);
                         return false;
@@ -513,7 +532,8 @@ impl Runtime {
             }
             return true;
         }
-        let output_pending = !self.out.is_empty() || self.batches_in_flight != 0;
+        let output_pending =
+            !self.out.is_empty() || self.batches_in_flight != 0 || self.pending_kana_mark;
         let can_pass_shift_letter = !up
             && !shortcut
             && !output_pending
@@ -583,6 +603,7 @@ impl Runtime {
         if matches!(input, Input::Down(_))
             && (self.context.enabled && always_defer
                 || !self.out.is_empty()
+                || self.pending_kana_mark
                 || native_editing && self.batches_in_flight != 0)
             && !shortcut
             && !matches!(vk, VK_SHIFT | VK_LSHIFT | VK_RSHIFT)
@@ -687,7 +708,14 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
     {
         STATE.with(|slot| {
             if let Some(state) = slot.borrow_mut().as_mut() {
-                state.invalidate_sequential_input();
+                let button_down = matches!(
+                    wp as u32,
+                    WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+                );
+                if state.typing.has_sequential_shifts() || (button_down && state.pending_kana_mark)
+                {
+                    state.invalidate_queued_input("pointer_input");
+                }
             }
         });
     }
@@ -805,10 +833,25 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>, generation: Option<u64>) ->
             let mut state = slot.borrow_mut();
             let state = state.as_mut().unwrap();
             state.batches_in_flight += 1;
-            state
-                .typing
-                .delivery_ticket()
-                .map(|ticket| (ticket, state.context.generation))
+            state.typing.delivery_ticket().map(|ticket| {
+                let keys = batch
+                    .iter()
+                    .map(|input| {
+                        // This batch contains only keyboard inputs.
+                        let key = unsafe { input.Anonymous.ki };
+                        crate::diagnostic::WindowsKey {
+                            virtual_key: key.wVk,
+                            scan_code: key.wScan,
+                            flags: key.dwFlags,
+                        }
+                    })
+                    .collect();
+                let input = crate::diagnostic::WindowsInput {
+                    started_at: state.now(),
+                    keys,
+                };
+                (ticket, state.context.generation, input)
+            })
         });
         let count = unsafe {
             if trace.is_some() {
@@ -820,7 +863,7 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>, generation: Option<u64>) ->
                 mem::size_of::<INPUT>() as i32,
             )
         };
-        if let Some((ticket, generation)) = trace {
+        if let Some((ticket, generation, input)) = trace {
             let os_error = (count != batch.len() as u32)
                 .then(|| unsafe { GetLastError() })
                 .filter(|code| *code != 0);
@@ -835,6 +878,7 @@ fn send_batch(target: Focus, batch: &mut Vec<INPUT>, generation: Option<u64>) ->
                             requested: batch.len(),
                             accepted: count as usize,
                             os_error,
+                            windows_input: Some(input),
                         },
                     );
                 }
@@ -865,12 +909,37 @@ fn record_delivery(status: &'static str, requested: usize, accepted: usize) {
     });
 }
 
+fn starts_with_voiced_kana(strokes: &[KeyStroke]) -> bool {
+    let [base, mark, ..] = strokes else {
+        return false;
+    };
+    if base.mods != Modifiers::default() || mark.mods != Modifiers::default() {
+        return false;
+    }
+    let KeySpec::Char(base) = base.key else {
+        return false;
+    };
+    // Kana definitions encode voiced kana as a base key followed by a mark.
+    match mark.key {
+        KeySpec::Char('@') => "tgh:bxdrpcqazwsfv2^-4".contains(base),
+        KeySpec::Char('[') => "fv2^-".contains(base),
+        _ => false,
+    }
+}
+
+fn take_initial_kana_base(output: &mut [Output]) -> Option<Output> {
+    let Some(Output::Sequence(strokes)) = output.first_mut() else {
+        return None;
+    };
+    starts_with_voiced_kana(strokes).then(|| Output::Sequence(vec![strokes.remove(0)]))
+}
+
 fn send_output(
     target: Focus,
     output: &mut Vec<Output>,
     batch: &mut Vec<INPUT>,
     explicit_shift: bool,
-    generation: Option<u64>,
+    mut flush: impl FnMut(&mut Vec<INPUT>) -> io::Result<()>,
 ) -> io::Result<()> {
     for item in output.drain(..) {
         match item {
@@ -908,7 +977,7 @@ fn send_output(
                         }
                         KeySpec::DirectString(text) => append_text(batch, &text),
                         KeySpec::ImeOn | KeySpec::ImeOff => {
-                            send_batch(target, batch, generation)?;
+                            flush(batch)?;
                             if target == Focus::current() {
                                 let open = isize::from(stroke.key == KeySpec::ImeOn);
                                 let sent =
@@ -924,7 +993,7 @@ fn send_output(
             }
         }
     }
-    send_batch(target, batch, generation)
+    flush(batch)
 }
 
 unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
@@ -1189,6 +1258,7 @@ fn event_loop(
     let mut message = unsafe { mem::zeroed::<MSG>() };
     let mut output = Vec::new();
     let mut batch = Vec::new();
+    let mut pending_mark: Option<(Instant, u64)> = None;
     loop {
         while unsafe { PeekMessageW(&mut message, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             if matches!(message.message, WM_QUIT | WM_STOP) {
@@ -1236,42 +1306,99 @@ fn event_loop(
             }
         }
         let pending = updates.and_then(Updates::latest).and_then(Result::ok);
-        let (focus, wait, explicit_shift, generation) = STATE.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let state = slot.as_mut().unwrap();
-            if let Some(update) = pending {
-                state.settings.ime = update.ime;
-                ime_method.store(update.ime as u32, Relaxed);
-                state.replace(update.planes);
-                if let Some(tray) = tray {
-                    tray.set_layout_label(update.layout_label);
+        let (focus, mut wait, explicit_shift, generation, base, send, release_pending) = STATE
+            .with(|slot| {
+                let mut slot = slot.borrow_mut();
+                let state = slot.as_mut().unwrap();
+                if let Some(update) = pending {
+                    state.settings.ime = update.ime;
+                    ime_method.store(update.ime as u32, Relaxed);
+                    state.replace(update.planes);
+                    if let Some(tray) = tray {
+                        tray.set_layout_label(update.layout_label);
+                    }
                 }
-            }
-            state.update_context(state.shortcuts_held(None));
-            state.step(Input::Clock);
-            let wait = state.typing.next_deadline().map_or(u32::MAX, |deadline| {
-                deadline
-                    .saturating_sub(state.now())
-                    .div_ceil(1000)
-                    .min(u64::from(u32::MAX - 1)) as u32
+                state.update_context(state.shortcuts_held(None));
+                state.step(Input::Clock);
+                let mut wait = state.typing.next_deadline().map_or(u32::MAX, |deadline| {
+                    deadline
+                        .saturating_sub(state.now())
+                        .div_ceil(1000)
+                        .min(u64::from(u32::MAX - 1)) as u32
+                });
+                let mut release_pending = false;
+                if let Some((due, generation)) = pending_mark {
+                    if state.context.generation != generation {
+                        pending_mark = None;
+                        let discarded = output.len();
+                        output.clear();
+                        state.pending_kana_mark = false;
+                        state.typing.adapter(
+                            state.now(),
+                            state.context,
+                            "initial_kana_context_changed",
+                            discarded,
+                            0,
+                        );
+                    } else if let Some(remaining) = due.checked_duration_since(Instant::now()) {
+                        wait = wait.min(remaining.as_micros().div_ceil(1000) as u32);
+                        return (state.focus, wait, false, None, None, false, false);
+                    } else {
+                        pending_mark = None;
+                        release_pending = true;
+                        output.append(&mut state.out);
+                    }
+                }
+                if !release_pending && !state.out.is_empty() {
+                    mem::swap(&mut output, &mut state.out);
+                }
+                let base = (!output.is_empty()
+                    && mem::take(&mut state.first_output_in_ime_context)
+                    && state.pointer_hook_available
+                    && matches!(
+                        state.mode,
+                        Mode::Japanese {
+                            roman_flag: None | Some(false)
+                        }
+                    ))
+                .then(|| take_initial_kana_base(&mut output))
+                .flatten();
+                if base.is_some() {
+                    // Keep new input behind the pending mark even after the base reaches the hook.
+                    state.pending_kana_mark = true;
+                }
+                (
+                    state.focus,
+                    wait,
+                    state.typing.has_pinky_shift(),
+                    (base.is_some() || release_pending || state.typing.has_sequential_shifts())
+                        .then_some(state.context.generation),
+                    base,
+                    true,
+                    release_pending,
+                )
             });
-            if !state.out.is_empty() {
-                mem::swap(&mut output, &mut state.out);
+        if let Some(base) = base {
+            send_output(
+                focus,
+                &mut vec![base],
+                &mut batch,
+                explicit_shift,
+                |batch| send_batch(focus, batch, generation),
+            )?;
+            pending_mark = Some((
+                Instant::now() + INITIAL_KANA_MARK_DELAY,
+                generation.unwrap(),
+            ));
+            wait = wait.min(INITIAL_KANA_MARK_DELAY.as_millis() as u32);
+        } else if send {
+            let sent = send_output(focus, &mut output, &mut batch, explicit_shift, |batch| {
+                send_batch(focus, batch, generation)
+            });
+            if release_pending {
+                STATE.with(|slot| slot.borrow_mut().as_mut().unwrap().pending_kana_mark = false);
             }
-            (
-                state.focus,
-                wait,
-                state.typing.has_pinky_shift(),
-                state
-                    .typing
-                    .has_sequential_shifts()
-                    .then_some(state.context.generation),
-            )
-        });
-        if let Err(error) = send_output(focus, &mut output, &mut batch, explicit_shift, generation)
-        {
-            // Stop intercepting if the output path no longer works.
-            return Err(error.into());
+            sent?;
         }
         let status = unsafe {
             MsgWaitForMultipleObjectsEx(0, ptr::null(), wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
@@ -1363,6 +1490,109 @@ mod tests {
         assert!(state.step(Input::Up(l)));
         assert!(state.step(Input::Down(l)));
         assert!(state.out.is_empty());
+    }
+
+    #[test]
+    fn first_shingeta_kana_chord_after_ime_reopens_keeps_the_base_before_the_mark() {
+        let settings = Settings::parse(concat!(
+            "active-layout=test\n[layout.test]\nprofile=shingeta-kana\n",
+            "override.timing.mode=fixed\n",
+            "override.timing.max_skew_ms=45\n",
+            "override.timing.min_overlap_ms=12\n",
+        ))
+        .unwrap();
+        let mut state = test_runtime(settings);
+        let previous = Focus {
+            foreground: 1,
+            control: 2,
+            hkl: JAPANESE.into(),
+        };
+        let target = Focus {
+            foreground: 3,
+            control: 4,
+            ..previous
+        };
+        let mut sample = ForegroundSample {
+            focus: previous,
+            allowed: true,
+            mode: mode_from_conversion(IME_CMODE_NATIVE),
+            method: LiveIme::Auto,
+        };
+        state.apply_context(previous, sample, false);
+        sample.focus = target;
+        state.apply_context(target, sample, false);
+        assert!(mem::take(&mut state.first_output_in_ime_context));
+        let kana_mode = sample.mode;
+        sample.mode = Mode::Off;
+        state.apply_context(target, sample, false);
+        assert!(!state.context.enabled);
+        sample.mode = kana_mode;
+        state.apply_context(target, sample, false);
+        assert!(state.context.enabled);
+        assert!(state.first_output_in_ime_context);
+
+        let w = physical_key(0x11, false);
+        let o = physical_key(0x18, false);
+        for (at, input) in [
+            (1_000, Input::Down(w)),
+            (11_000, Input::Down(o)),
+            (45_000, Input::Up(w)),
+            (55_000, Input::Up(o)),
+        ] {
+            assert!(state.typing.step(
+                at,
+                state.context,
+                input,
+                state.ime_keys_enabled,
+                |strokes| state.out.push(Output::Sequence(strokes.to_vec())),
+            ));
+        }
+        let [Output::Sequence(strokes)] = state.out.as_slice() else {
+            panic!("expected a single kana chord");
+        };
+        assert_eq!(
+            strokes.iter().map(|stroke| &stroke.key).collect::<Vec<_>>(),
+            [
+                &KeySpec::Char('d'),
+                &KeySpec::Char('@'),
+                &KeySpec::Char('8')
+            ]
+        );
+        assert!(!strokes[0].mods.shift);
+        assert!(!strokes[1].mods.shift);
+        assert!(strokes[2].mods.shift);
+        assert!(starts_with_voiced_kana(strokes));
+
+        let mut batch = Vec::new();
+        let mut batch_sizes = Vec::new();
+        for separate in [false, true] {
+            let mut output = vec![Output::Sequence(strokes.clone())];
+            let focus = Focus {
+                hkl: unsafe { GetKeyboardLayout(0) } as usize,
+                ..target
+            };
+            let base = separate.then(|| take_initial_kana_base(&mut output).unwrap());
+            let mut flush = |batch: &mut Vec<INPUT>| {
+                batch_sizes.push(batch.len());
+                batch.clear();
+                Ok(())
+            };
+            if let Some(base) = base {
+                send_output(focus, &mut vec![base], &mut batch, false, &mut flush).unwrap();
+            }
+            send_output(focus, &mut output, &mut batch, false, &mut flush).unwrap();
+        }
+        assert_eq!(batch_sizes.len(), 3);
+        assert_eq!(batch_sizes[1], 2);
+        assert_eq!(batch_sizes[0], batch_sizes[1] + batch_sizes[2]);
+
+        state.pending_kana_mark = true;
+        let generation = state.context.generation;
+        state.invalidate_sequential_input();
+        assert_eq!(state.context.generation, generation);
+
+        state.invalidate_queued_input("pointer_input");
+        assert_ne!(state.context.generation, generation);
     }
 
     fn wide(text: &str) -> Vec<u16> {

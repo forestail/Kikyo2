@@ -51,7 +51,22 @@ pub(crate) enum Event {
         accepted: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         os_error: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        windows_input: Option<WindowsInput>,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WindowsInput {
+    pub started_at: Time,
+    pub keys: Vec<WindowsKey>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct WindowsKey {
+    pub virtual_key: u16,
+    pub scan_code: u16,
+    pub flags: u32,
 }
 
 #[derive(Serialize, Deserialize)]

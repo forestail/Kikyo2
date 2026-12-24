@@ -1040,6 +1040,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                             requested,
                             accepted: posted,
                             os_error: None,
+                            windows_input: None,
                         },
                     );
                 }

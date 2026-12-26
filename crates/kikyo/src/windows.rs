@@ -8,7 +8,8 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 use std::{mem, ptr, thread};
 
-use crate::profile::{LiveIme, Planes, Selection, Updates};
+use crate::profile::{LiveIme, LiveOptions, Planes, Selection, Updates};
+use crate::shortcuts::{Action, Shortcut, Shortcuts};
 use crate::typing::Typing;
 use crate::windows_exclusions::{Exclusions, Rule};
 use crate::windows_tray::Tray;
@@ -198,20 +199,40 @@ struct Settings {
     enabled: bool,
     exclusions: Vec<Rule>,
     shortcuts: crate::shortcuts::Shortcuts,
+    help_enabled: bool,
+    help_position: crate::layout_help::Position,
+    help_duration: Option<Duration>,
 }
 
 impl Settings {
+    fn live_options(&self) -> LiveOptions {
+        LiveOptions {
+            ime: self.ime,
+            help_enabled: self.help_enabled,
+            help_position: self.help_position,
+            help_duration: self.help_duration,
+            shortcuts: self.shortcuts.clone(),
+        }
+    }
+
     fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let (selection, fields) = Selection::settings(text)?;
+        let help = crate::layout_help::Options::read(&fields)?;
         let mut config = Self {
             selection,
             ime: LiveIme::Auto,
             enabled: true,
             exclusions: Vec::new(),
             shortcuts: crate::shortcuts::Shortcuts::default(),
+            help_enabled: help.enabled,
+            help_position: help.position,
+            help_duration: help.duration,
         };
         let mut always = false;
         for (key, value, at) in fields {
+            if help.skip_field(key) {
+                continue;
+            }
             if config
                 .shortcuts
                 .parse(key, value)
@@ -262,6 +283,7 @@ struct Runtime {
     ime_keys_enabled: bool,
     start: Instant,
     typing: Typing,
+    help: crate::layout_help::Help,
     context: Context,
     focus: Focus,
     mode: Mode,
@@ -287,7 +309,12 @@ impl Runtime {
             generation: 0,
             enabled: false,
         };
+        let mut help = crate::layout_help::Help::default();
+        help.index = planes.help.clone();
+        help.position = settings.help_position;
+        help.result_duration = settings.help_duration;
         Self {
+            help,
             start: Instant::now(),
             has_layout: planes.active,
             ime_keys_enabled: false,
@@ -326,6 +353,9 @@ impl Runtime {
     }
 
     fn apply_context(&mut self, focus: Focus, sample: ForegroundSample, shortcut: bool) {
+        if focus.foreground != self.focus.foreground || focus.control != self.focus.control {
+            self.help.cancel();
+        }
         let mode = if sample.focus == focus && sample.method == self.settings.ime {
             sample.mode
         } else {
@@ -391,6 +421,7 @@ impl Runtime {
     }
 
     fn set_enabled(&mut self, enabled: bool) {
+        self.help.cancel();
         self.settings.enabled = enabled;
         self.update_context(self.shortcuts_held(None));
         // Synchronize the engine even if the next resident message is a key.
@@ -407,6 +438,8 @@ impl Runtime {
     }
 
     fn replace(&mut self, planes: Planes) {
+        self.help.cancel();
+        self.help.index = planes.help.clone();
         self.typing.adapter(
             self.now(),
             self.context,
@@ -475,6 +508,13 @@ impl Runtime {
             || (event.flags & LLKHF_ALTDOWN != 0 && !alt_routed)
             || self.shortcuts_held(candidate.then_some(key));
         self.update_context(shortcut);
+        if self.help.captures_keys()
+            && self
+                .help
+                .key(key, vk, up, self.pressed.contains(&key), shortcut)
+        {
+            return true;
+        }
         let input = if up {
             Input::Up(key)
         } else if self.pressed.contains(&key) {
@@ -712,6 +752,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                     wp as u32,
                     WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
                 );
+                if button_down && state.help.cancel() {
+                    unsafe { PostThreadMessageW(MAIN_THREAD.load(Relaxed), WM_INPUT_READY, 0, 0) };
+                }
                 if state.typing.has_sequential_shifts() || (button_down && state.pending_kana_mark)
                 {
                     state.invalidate_queued_input("pointer_input");
@@ -1003,9 +1046,10 @@ unsafe extern "system" fn stop_handler(signal: u32) -> i32 {
     0
 }
 
-fn parse_live(text: &str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>> {
+fn parse_live(text: &str) -> Result<(Selection, LiveOptions), Box<dyn std::error::Error>> {
     let config = Settings::parse(text)?;
-    Ok((config.selection, config.ime))
+    let options = config.live_options();
+    Ok((config.selection, options))
 }
 
 pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
@@ -1045,20 +1089,18 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
-    let (initial, planes, needs_settings) =
-        crate::profile::LiveSnapshot::initial(&config.selection, path.as_deref(), config.ime);
+    let (initial, planes, needs_settings) = crate::profile::LiveSnapshot::initial(
+        &config.selection,
+        path.as_deref(),
+        config.live_options(),
+    );
     let method = config.ime;
     let has_exclusions = !config.exclusions.is_empty();
     let monitor_needed = path.is_some() || method != LiveIme::Always || has_exclusions;
     let mut exclusions = Exclusions::new(config.exclusions.clone());
     let foreground = ForegroundState::default();
     let enabled = config.enabled;
-    let mut registered = Vec::new();
-    let shortcuts: Vec<_> = config
-        .shortcuts
-        .bindings()
-        .map(|(action, shortcut)| (action, shortcut.clone()))
-        .collect();
+    let shortcuts = config.shortcuts.clone();
     let mut runtime = Runtime::new(config, foreground.clone(), planes);
     if let Some(path) = &path {
         runtime.typing.start_statistics(path);
@@ -1187,42 +1229,20 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
             }
         }
         eprintln!("Kikyo2 running. Ctrl+C to stop.");
-        for (action, shortcut) in shortcuts {
-            use crate::shortcuts::Action;
-            if action == Action::Next && updates.is_none() {
-                continue;
-            }
-            let modifiers = shortcut.modifiers;
-            let flags = MOD_NOREPEAT
-                | (u32::from(modifiers.ctrl) * MOD_CONTROL)
-                | (u32::from(modifiers.alt) * MOD_ALT)
-                | (u32::from(modifiers.shift) * MOD_SHIFT)
-                | (u32::from(modifiers.win) * MOD_WIN);
-            if RegisterHotKey(
-                ptr::null_mut(),
-                HOTKEY_BASE + action as i32,
-                flags,
-                u32::from(shortcut.key),
-            ) != 0
-            {
-                registered.push(action);
-            } else {
-                eprintln!(
-                    "Kikyo2: {} cannot be registered: {}",
-                    action.setting(),
-                    io::Error::last_os_error()
-                );
+        let mut registered = RegisteredHotkeys::default();
+        for (action, shortcut) in hotkey_bindings(&shortcuts, updates.is_some()) {
+            match register_hotkey(&registered.0, action, shortcut) {
+                Ok(binding) => registered.0.push(binding),
+                Err(error) => eprintln!("Kikyo2: {error}"),
             }
         }
         let result = event_loop(
             updates.as_ref(),
             &ime_method,
             tray.as_ref().ok(),
-            &registered,
+            &mut registered,
         );
-        for action in registered {
-            UnregisterHotKey(ptr::null_mut(), HOTKEY_BASE + action as i32);
-        }
+        drop(registered);
         stopping.store(true, Relaxed);
         UnhookWindowsHookEx(hook);
         if !mouse.is_null() {
@@ -1249,11 +1269,142 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
     }
 }
 
+#[derive(Clone)]
+struct RegisteredHotkey {
+    id: i32,
+    action: Action,
+    shortcut: Shortcut,
+}
+
+#[derive(Default)]
+struct RegisteredHotkeys(Vec<RegisteredHotkey>);
+
+fn hotkey_bindings(
+    shortcuts: &Shortcuts,
+    can_switch: bool,
+) -> impl Iterator<Item = (Action, &Shortcut)> {
+    shortcuts
+        .bindings()
+        .filter(move |(action, _)| can_switch || *action != Action::Next)
+}
+
+fn hotkey_modifiers(shortcut: &Shortcut) -> u32 {
+    let mods = shortcut.modifiers;
+    (u32::from(mods.ctrl) * MOD_CONTROL)
+        | (u32::from(mods.alt) * MOD_ALT)
+        | (u32::from(mods.shift) * MOD_SHIFT)
+        | (u32::from(mods.win) * MOD_WIN)
+}
+
+fn register_hotkey(
+    occupied: &[RegisteredHotkey],
+    action: Action,
+    shortcut: &Shortcut,
+) -> io::Result<RegisteredHotkey> {
+    let id = (HOTKEY_BASE..)
+        .find(|id| occupied.iter().all(|binding| binding.id != *id))
+        .unwrap();
+    let registered = unsafe {
+        RegisterHotKey(
+            ptr::null_mut(),
+            id,
+            hotkey_modifiers(shortcut) | MOD_NOREPEAT,
+            shortcut.key.into(),
+        )
+    };
+    if registered == 0 {
+        return Err(io::Error::other(format!(
+            "{}: {}",
+            action.setting(),
+            io::Error::last_os_error()
+        )));
+    }
+    Ok(RegisteredHotkey {
+        id,
+        action,
+        shortcut: shortcut.clone(),
+    })
+}
+
+fn unregister_hotkey(id: i32) {
+    unsafe { UnregisterHotKey(ptr::null_mut(), id) };
+}
+
+impl RegisteredHotkeys {
+    fn update(&mut self, desired: &Shortcuts) -> io::Result<()> {
+        // Keep old registrations until every new key has been acquired. Reuse IDs
+        // by chord so two actions can exchange their keys in a single save.
+        let mut occupied = self.0.clone();
+        let mut next = Vec::new();
+        for (action, shortcut) in hotkey_bindings(desired, true) {
+            let binding = if let Some(current) = self.0.iter().find(|old| old.shortcut == *shortcut)
+            {
+                RegisteredHotkey {
+                    action,
+                    ..current.clone()
+                }
+            } else {
+                match register_hotkey(&occupied, action, shortcut) {
+                    Ok(binding) => {
+                        occupied.push(binding.clone());
+                        binding
+                    }
+                    Err(error) => {
+                        for staged in &occupied[self.0.len()..] {
+                            unregister_hotkey(staged.id);
+                        }
+                        return Err(error);
+                    }
+                }
+            };
+            next.push(binding);
+        }
+        for old in &self.0 {
+            if next.iter().all(|binding| binding.id != old.id) {
+                unregister_hotkey(old.id);
+            }
+        }
+        self.0 = next;
+        Ok(())
+    }
+
+    fn disable_layout_help(&mut self) {
+        self.0.retain(|binding| {
+            if binding.action == Action::LayoutHelp {
+                unregister_hotkey(binding.id);
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    fn action(&self, message: &MSG) -> Option<Action> {
+        self.0
+            .iter()
+            .find(|binding| {
+                let packed = message.lParam as u32;
+                message.wParam == binding.id as usize
+                    && packed >> 16 == u32::from(binding.shortcut.key)
+                    && (packed & 0xffff & !MOD_NOREPEAT) == hotkey_modifiers(&binding.shortcut)
+            })
+            .map(|binding| binding.action)
+    }
+}
+
+impl Drop for RegisteredHotkeys {
+    fn drop(&mut self) {
+        for binding in &self.0 {
+            unregister_hotkey(binding.id);
+        }
+    }
+}
+
 fn event_loop(
     updates: Option<&Updates>,
     ime_method: &AtomicU32,
     tray: Option<&Tray>,
-    shortcuts: &[crate::shortcuts::Action],
+    shortcuts: &mut RegisteredHotkeys,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let mut message = unsafe { mem::zeroed::<MSG>() };
     let mut output = Vec::new();
@@ -1265,11 +1416,7 @@ fn event_loop(
                 return Ok(());
             }
             if message.hwnd.is_null() && message.message == WM_HOTKEY {
-                use crate::shortcuts::Action;
-                match shortcuts
-                    .iter()
-                    .find(|&&action| message.wParam == (HOTKEY_BASE + action as i32) as usize)
-                {
+                match shortcuts.action(&message) {
                     Some(Action::Next) => {
                         if let Some(updates) = updates {
                             updates.request_next();
@@ -1283,6 +1430,28 @@ fn event_loop(
                                 state.set_enabled(!state.settings.enabled);
                             });
                         }
+                    }
+                    Some(Action::LayoutHelp) => {
+                        STATE.with(|slot| {
+                            let mut slot = slot.borrow_mut();
+                            let state = slot.as_mut().unwrap();
+                            // WM_HOTKEY confirms a shortcut even if its modifiers have
+                            // already been released by the time we handle the message.
+                            state.update_context(true);
+                            state.step(Input::Clock);
+                            let allowed = state.settings.exclusions.is_empty()
+                                || (state.sample.focus == state.focus && state.sample.allowed);
+                            if state.settings.help_enabled
+                                && state.settings.enabled
+                                && state.has_layout
+                                && allowed
+                            {
+                                state.help.start(
+                                    state.focus.foreground,
+                                    (message.lParam as usize >> 16) as u16,
+                                );
+                            }
+                        });
                     }
                     Some(Action::Settings) => {
                         crate::windows_tray::activate();
@@ -1311,8 +1480,20 @@ fn event_loop(
                 let mut slot = slot.borrow_mut();
                 let state = slot.as_mut().unwrap();
                 if let Some(update) = pending {
-                    state.settings.ime = update.ime;
-                    ime_method.store(update.ime as u32, Relaxed);
+                    if let Err(error) = shortcuts.update(&update.options.shortcuts) {
+                        if !update.options.help_enabled {
+                            shortcuts.disable_layout_help();
+                        }
+                        eprintln!("Kikyo2: {error}");
+                        if let Some(tray) = tray {
+                            tray.notify_hotkey_error(&error.to_string());
+                        }
+                    }
+                    state.settings.ime = update.options.ime;
+                    ime_method.store(update.options.ime as u32, Relaxed);
+                    state.settings.help_enabled = update.options.help_enabled;
+                    state.help.position = update.options.help_position;
+                    state.help.result_duration = update.options.help_duration;
                     state.replace(update.planes);
                     if let Some(tray) = tray {
                         tray.set_layout_label(update.layout_label);
@@ -1326,6 +1507,7 @@ fn event_loop(
                         .div_ceil(1000)
                         .min(u64::from(u32::MAX - 1)) as u32
                 });
+                wait = wait.min(state.help.update(state.focus.foreground as HWND));
                 let mut release_pending = false;
                 if let Some((due, generation)) = pending_mark {
                     if state.context.generation != generation {
@@ -1437,11 +1619,14 @@ mod tests {
 
     #[test]
     fn ime_access_policy_keeps_legacy_default_and_rejects_samples_from_the_previous_method() {
-        assert_eq!(parse_live("ime=imm").unwrap().1, LiveIme::Auto);
-        assert_eq!(parse_live("ime-access=imm").unwrap().1, LiveIme::Imm);
-        assert_eq!(parse_live("ime-access=tsf").unwrap().1, LiveIme::Focused);
+        assert_eq!(parse_live("ime=imm").unwrap().1.ime, LiveIme::Auto);
+        assert_eq!(parse_live("ime-access=imm").unwrap().1.ime, LiveIme::Imm);
         assert_eq!(
-            parse_live("ime=always\nime-access=imm").unwrap().1,
+            parse_live("ime-access=tsf").unwrap().1.ime,
+            LiveIme::Focused
+        );
+        assert_eq!(
+            parse_live("ime=always\nime-access=imm").unwrap().1.ime,
             LiveIme::Always
         );
         assert!(parse_live("ime-access=unknown").is_err());
@@ -1916,6 +2101,143 @@ mod tests {
     }
 
     #[test]
+    fn config_reads_layout_help_position_and_duration() {
+        let defaults = Settings::parse("").unwrap();
+        assert_eq!(defaults.help_position, crate::layout_help::Position::Above);
+        assert_eq!(defaults.help_duration, None);
+        let settings = Settings::parse(
+            "layout-help-enabled=true\nlayout-help-position=left\nlayout-help-duration-ms=3500",
+        )
+        .unwrap();
+        assert_eq!(settings.help_position, crate::layout_help::Position::Left);
+        assert_eq!(settings.help_duration, Some(Duration::from_millis(3500)));
+        assert!(Settings::parse("layout-help-enabled=true\nlayout-help-position=center").is_err());
+        assert!(Settings::parse("layout-help-enabled=true\nlayout-help-duration-ms=0").is_err());
+    }
+
+    #[test]
+    fn hotkey_conflict_preserves_previous_registrations() {
+        let parse = |key: &str| {
+            Settings::parse(&format!("shortcut-layout-help=Ctrl+Alt+Shift+{key}"))
+                .unwrap()
+                .shortcuts
+        };
+        let mut active = RegisteredHotkeys::default();
+        let previous = parse("F7");
+        active.update(&previous).unwrap();
+        let next = parse("F8");
+        let (_, shortcut) = next.bindings().next().unwrap();
+        let blocker = RegisteredHotkeys(vec![
+            register_hotkey(&active.0, Action::LayoutHelp, shortcut).unwrap(),
+        ]);
+        assert!(active.update(&next).is_err());
+        assert_eq!(active.0[0].shortcut, *previous.bindings().next().unwrap().1);
+        drop(blocker);
+        active.update(&next).unwrap();
+        assert_eq!(active.0[0].shortcut, *shortcut);
+        active.update(&Shortcuts::default()).unwrap();
+        assert!(active.0.is_empty());
+    }
+
+    #[test]
+    fn layout_help_switch_updates_the_registered_hotkey_without_restart() {
+        let base = "shortcut-layout-help=Ctrl+Alt+Shift+F5";
+        let disabled = format!("{base}\nlayout-help-enabled=false\n");
+        let enabled = format!("{base}\nlayout-help-enabled=true\n");
+        let file = TempInput::new("ini", disabled.trim_end());
+        let (selection, options) = parse_live(&disabled).unwrap();
+        let (initial, _, _) =
+            crate::profile::LiveSnapshot::initial(&selection, Some(&file.0), options);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let updates = Updates::watch(file.0.clone(), initial, parse_live, move || {
+            let _ = sender.send(());
+        });
+        updates.request_reload();
+        receiver.recv_timeout(Duration::from_secs(4)).unwrap();
+        updates.latest().unwrap().unwrap();
+        let mut registered = RegisteredHotkeys::default();
+        for (original, updated, expected) in [
+            (&disabled, &enabled, true),
+            (&enabled, &disabled, false),
+            (&disabled, &enabled, true),
+        ] {
+            crate::profile::save_selection(&file.0, original, updated).unwrap();
+            receiver.recv_timeout(Duration::from_secs(4)).unwrap();
+            let update = updates.latest().unwrap().unwrap();
+            assert_eq!(update.options.help_enabled, expected);
+            registered.update(&update.options.shortcuts).unwrap();
+            assert_eq!(!registered.0.is_empty(), expected);
+        }
+    }
+
+    #[test]
+    fn config_registers_layout_help_shortcut() {
+        use crate::shortcuts::Action;
+        let settings = Settings::parse("shortcut-layout-help=Ctrl+Alt+F10").unwrap();
+        assert!(settings.help_enabled);
+        let disabled = Settings::parse(
+            "layout-help-enabled=false\nshortcut-layout-help=Ctrl+Alt+F10\nshortcut-next=Ctrl+Alt+F10",
+        ).unwrap();
+        assert!(!disabled.help_enabled);
+        assert!(
+            disabled
+                .shortcuts
+                .bindings()
+                .all(|(action, _)| action != Action::LayoutHelp)
+        );
+        assert!(
+            settings
+                .shortcuts
+                .bindings()
+                .any(|(action, _)| action == Action::LayoutHelp)
+        );
+        assert!(
+            Settings::parse("shortcut-layout-help=Ctrl+Alt+F10\nshortcut-next=Ctrl+Alt+F10")
+                .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_keeps_symbol_lookups_out_of_the_editor() {
+        check_native_edit(
+            "profile=shingeta\nime=always\nshortcut-layout-help=Ctrl+Shift+F10",
+            "-",
+            &[
+                (50, &[(0x1d, false), (0x2a, false), (0x44, false)]),
+                (50, &[(0x44, true), (0x2a, true), (0x1d, true)]),
+                (50, &[(0x0c, false), (0x0c, true)]),
+                (50, &[(0x1d, false), (0x2a, false), (0x44, false)]),
+                (50, &[(0x44, true), (0x2a, true), (0x1d, true)]),
+                (50, &[(0x33, false), (0x33, true)]),
+                (50, &[(0x1d, false), (0x2a, false), (0x44, false)]),
+                (50, &[(0x44, true), (0x2a, true), (0x1d, true)]),
+                (50, &[(0x34, false), (0x34, true)]),
+                (30, &[(0x10, false), (0x10, true)]),
+            ],
+        );
+    }
+
+    #[test]
+    #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
+    fn native_hook_searches_layout_then_delivers_the_chord() {
+        check_native_edit_with_popup(
+            "profile=shingeta\nime=always\nshortcut-layout-help=Ctrl+Shift+KeyH",
+            "do",
+            &[
+                (50, &[(0x1d, false), (0x2a, false), (0x23, false)]),
+                (50, &[(0x23, true), (0x2a, true), (0x1d, true)]),
+                (20, &[(0x20, false), (0x20, true)]),
+                (30, &[(0x18, false), (0x18, true)]),
+                (30, &[(0x1f, false), (0x17, false)]),
+                (30, &[(0x1f, true), (0x17, true)]),
+            ],
+            None,
+            Some("ど → S + I"),
+        );
+    }
+
+    #[test]
     #[ignore = "requires an interactive Windows desktop and briefly focuses its own EDIT window"]
     fn native_hook_delivers_shingeta_before_enter() {
         check_native_edit(
@@ -2262,11 +2584,120 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires a foreground Sakura Editor document created for the test"]
+    fn native_layout_help_in_sakura_editor() {
+        let focus = Focus::current();
+        let window = focus.foreground as HWND;
+        let mut title = [0u16; 512];
+        let len = unsafe { GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32) };
+        let title = String::from_utf16_lossy(&title[..len as usize]);
+        assert!(title.contains("Kikyo2-Sakura-Probe-") && title.contains("サクラエディタ"));
+        TEST_WINDOW.store(focus.foreground, Relaxed);
+        let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let original = "profile=shingeta\nshortcut-layout-help=Ctrl+Shift+F10";
+        let file = TempInput::new("ini", original);
+        let saved_path = file.0.clone();
+        let input = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(160));
+            let drive = |hotkey_scan| {
+                for keys in [
+                    &[
+                        (0x1d, false),
+                        (0x2a, false),
+                        (hotkey_scan, false),
+                        (hotkey_scan, true),
+                        (0x2a, true),
+                        (0x1d, true),
+                    ][..],
+                    &[(0x20, false), (0x20, true), (0x18, false), (0x18, true)][..],
+                ] {
+                    if Focus::current().foreground != focus.foreground {
+                        return None;
+                    }
+                    let events: Vec<_> = keys
+                        .iter()
+                        .map(|&(scan, up)| {
+                            let mut event = raw_input(0, scan, false, up);
+                            event.Anonymous.ki.dwExtraInfo = TEST_INPUT;
+                            event
+                        })
+                        .collect();
+                    if unsafe {
+                        SendInput(
+                            events.len() as u32,
+                            events.as_ptr(),
+                            size_of::<INPUT>() as i32,
+                        )
+                    } != events.len() as u32
+                    {
+                        return None;
+                    }
+                    thread::sleep(Duration::from_millis(140));
+                }
+                let overlay = unsafe {
+                    FindWindowW(
+                        crate::layout_help::WINDOW_CLASS,
+                        windows_sys::w!("ど → S + I"),
+                    )
+                };
+                let mut owner = 0;
+                unsafe { GetWindowThreadProcessId(overlay, &mut owner) };
+                let mut rect = RECT::default();
+                (!overlay.is_null()
+                    && owner == std::process::id()
+                    && unsafe { IsWindowVisible(overlay) } != 0
+                    && unsafe { GetWindowRect(overlay, &mut rect) } != 0
+                    && Focus::current().foreground == focus.foreground)
+                    .then_some((overlay, rect))
+            };
+            let verify = || {
+                let (_, above) = drive(0x44).ok_or("default popup not visible")?;
+                let updated = format!(
+                    "{}\nlayout-help-position=below\nlayout-help-duration-ms=600",
+                    original.replace("F10", "F9")
+                );
+                crate::profile::save_selection(&saved_path, &format!("{original}\n"), &updated)
+                    .map_err(|_| "settings could not be saved")?;
+                thread::sleep(Duration::from_millis(700));
+                let (overlay, below) = drive(0x43).ok_or("popup not visible after saving")?;
+                if below.top <= above.bottom {
+                    return Err("saved position did not move the popup below the caret");
+                }
+                thread::sleep(Duration::from_millis(700));
+                if unsafe { IsWindowVisible(overlay) } != 0 {
+                    return Err("popup did not close after the saved duration");
+                }
+                if drive(0x44).is_some() {
+                    return Err("previous shortcut still opens layout help");
+                }
+                Ok(())
+            };
+            let result = verify();
+            unsafe { PostThreadMessageW(id, WM_STOP, 0, 0) };
+            result
+        });
+        let result = run_config(Settings::parse(original).unwrap(), Some(file.0.clone()));
+        TEST_WINDOW.store(0, Relaxed);
+        result.unwrap();
+        input.join().unwrap().unwrap();
+    }
+
     fn check_native_edit_with_reload(
         settings: &str,
         expected: &'static str,
         groups: &'static [TimedKeys],
         reload: Option<Reload>,
+    ) {
+        check_native_edit_with_popup(settings, expected, groups, reload, None);
+    }
+
+    fn check_native_edit_with_popup(
+        settings: &str,
+        expected: &'static str,
+        groups: &'static [TimedKeys],
+        reload: Option<Reload>,
+        popup: Option<&'static str>,
     ) {
         let window = unsafe {
             CreateWindowExW(
@@ -2356,6 +2787,14 @@ mod tests {
                     }
                     send(keys)?;
                     thread::sleep(Duration::from_millis(delay));
+                }
+                if let Some(caption) = popup {
+                    let caption = wide(caption);
+                    let overlay =
+                        unsafe { FindWindowW(crate::layout_help::WINDOW_CLASS, caption.as_ptr()) };
+                    if overlay.is_null() || unsafe { IsWindowVisible(overlay) } == 0 {
+                        return Err(io::Error::other("layout help result popup was not visible"));
+                    }
                 }
                 for _ in 0..30 {
                     let mut len = 0;

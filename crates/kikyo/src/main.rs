@@ -5,6 +5,8 @@ mod about;
 #[cfg(any(windows, target_os = "macos"))]
 mod diagnostic;
 #[cfg(any(windows, target_os = "macos"))]
+mod layout_help;
+#[cfg(any(windows, target_os = "macos"))]
 mod legacy_migration;
 #[cfg(any(windows, target_os = "macos"))]
 mod legacy_startup;

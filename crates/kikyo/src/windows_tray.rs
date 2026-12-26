@@ -61,6 +61,25 @@ impl Tray {
         unsafe { PostMessageW(self.window as HWND, WM_COMMAND, TOGGLE, 0) != 0 }
     }
 
+    pub(crate) fn notify_hotkey_error(&self, error: &str) {
+        let mut data = unsafe { icon(self.window as HWND, true) };
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_WARNING;
+        let title = "ホットキーを変更できません";
+        let message = format!("以前の割り当てを使用します。{error}");
+        for (slot, unit) in data
+            .szInfoTitle
+            .iter_mut()
+            .zip(title.encode_utf16().take(63))
+        {
+            *slot = unit;
+        }
+        for (slot, unit) in data.szInfo.iter_mut().zip(message.encode_utf16().take(255)) {
+            *slot = unit;
+        }
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
+
     pub(crate) fn set_layout_label(&self, label: Arc<str>) {
         if self.layout_labels.send(label).is_ok() {
             unsafe { PostMessageW(self.window as HWND, LAYOUT_CHANGED, 0, 0) };

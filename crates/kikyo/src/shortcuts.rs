@@ -5,16 +5,18 @@ pub(crate) enum Action {
     Next,
     Toggle,
     Settings,
+    LayoutHelp,
 }
 
 impl Action {
-    pub const ALL: [Self; 3] = [Self::Next, Self::Toggle, Self::Settings];
+    pub const ALL: [Self; 4] = [Self::Next, Self::Toggle, Self::Settings, Self::LayoutHelp];
 
     pub fn setting(self) -> &'static str {
         match self {
             Self::Next => "shortcut-next",
             Self::Toggle => "shortcut-toggle",
             Self::Settings => "shortcut-settings",
+            Self::LayoutHelp => "shortcut-layout-help",
         }
     }
 }
@@ -25,8 +27,8 @@ pub(crate) struct Shortcut {
     pub key: u16,
 }
 
-#[derive(Default)]
-pub(crate) struct Shortcuts([Option<Shortcut>; 3]);
+#[derive(Clone, Default, Eq, PartialEq)]
+pub(crate) struct Shortcuts([Option<Shortcut>; Action::ALL.len()]);
 
 impl Shortcuts {
     pub fn parse(&mut self, name: &str, value: &str) -> Result<bool, String> {
@@ -53,6 +55,11 @@ impl Shortcuts {
 
     pub fn validate(&self) -> Result<(), String> {
         for (action, binding) in self.bindings() {
+            if action == Action::LayoutHelp
+                && !(binding.modifiers.ctrl || binding.modifiers.alt || binding.modifiers.win)
+            {
+                return Err(format!("{} requires Ctrl, Alt or Win", action.setting()));
+            }
             if let Some((previous, _)) = self
                 .bindings()
                 .take_while(|(previous, _)| *previous != action)

@@ -1210,6 +1210,16 @@
       color: var(--accent-text);
     }
 
+    .layout-help-fields {
+      border: 0;
+      padding: 0;
+      margin: 0;
+      min-inline-size: 0;
+    }
+    .layout-help-fields:disabled {
+      opacity: 0.6;
+    }
+
     /* Shortcut Row */
     .shortcut-input {
       width: 196px;
@@ -7821,19 +7831,21 @@
         scHeadText,
         "p",
         { class: "card-subtitle" },
-        "保存後に常駐を再起動すると適用されます。空欄にすると無効になります。",
+        "ショートカットは保存すると反映されます。空欄にすると無効になります。",
       );
 
       const scBody = el(scCard, "div", { class: "card-body" });
-      for (const [key, label] of [
-        ["shortcut-settings", "設定を開く"],
-        ["shortcut-toggle", "変換を一時停止・再開"],
-        ["shortcut-next", "次の配列へ切り替え"],
-      ]) {
+      function shortcutField(parent, key, label) {
         const value = get(key);
         const normalized =
           value === "true" ? "Ctrl+Alt+F11" : value === "false" ? "" : value;
-        const row = settingRow(scBody, label);
+        const row = settingRow(
+          parent,
+          label,
+          key === "shortcut-layout-help"
+            ? (windows ? "Ctrl・Alt・Win" : "Control・Option・Command") + " のいずれかを含むキーを設定します。"
+            : undefined,
+        );
         const input = el(row.control, "input", {
           type: "text",
           class: "input shortcut-input",
@@ -7898,6 +7910,59 @@
             input.dispatchEvent(new Event("input"));
             check();
           };
+      }
+      for (const [key, label] of [
+        ["shortcut-settings", "設定を開く"],
+        ["shortcut-toggle", "変換を一時停止・再開"],
+        ["shortcut-next", "次の配列へ切り替え"],
+      ]) {
+        shortcutField(scBody, key, label);
+      }
+      {
+        const enabledKey = "layout-help-enabled";
+        const configured = get(enabledKey);
+        const shortcut = get("shortcut-layout-help");
+        const card = el(inner, "section", { class: "card" });
+        const header = el(card, "div", { class: "card-header" });
+        el(header, "h2", { class: "card-title" }, "配列ヘルプ");
+        const body = el(card, "div", { class: "card-body" });
+        const row = settingRow(body, "配列ヘルプを使う");
+        const enabled = el(row.control, "input", {
+          type: "checkbox",
+          "aria-label": "配列ヘルプを使う",
+        });
+        enabled.checked = configured ? configured === "true" : Boolean(shortcut && shortcut !== "false");
+        const fields = el(body, "fieldset", { class: "layout-help-fields", "aria-label": "配列ヘルプの設定" });
+        fields.disabled = !enabled.checked;
+        enabled.onchange = () => {
+          fields.disabled = !enabled.checked;
+          put(enabledKey, String(enabled.checked));
+          check();
+        };
+        shortcutField(fields, "shortcut-layout-help", "ホットキー");
+        const positionKey = "layout-help-position";
+        const durationKey = "layout-help-duration-ms";
+        selectField(
+          fields,
+          "配列ヘルプの表示位置",
+          { above: "カーソルの上", below: "カーソルの下", right: "カーソルの右", left: "カーソルの左" },
+          get(positionKey) || "above",
+          (value) => put(positionKey, value),
+          "保存すると次の検索から反映されます。画面端では表示が収まる位置に調整します。",
+        );
+        const { input } = inputField(
+          fields,
+          "配列ヘルプの表示時間（ミリ秒）",
+          "number",
+          get(durationKey) || "2200",
+          (value) => put(durationKey, value),
+          "検索結果が表示される時間です。1000 ミリ秒で 1 秒です。",
+        );
+        input.min = "1";
+        input.step = "1";
+        input.onblur = () => {
+          if (input.value === "") input.value = "2200";
+        };
       }
     }
 

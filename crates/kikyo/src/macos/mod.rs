@@ -1,5 +1,6 @@
 use crate::profile::LiveIme;
 mod ffi;
+mod help_popup;
 mod keys;
 
 pub(crate) fn shortcut_key(scan: u16, extended: bool) -> Option<u16> {
@@ -25,7 +26,8 @@ use kikyo_core::{Context, Input, Key, Time};
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::NSWorkspace;
 
-use crate::profile::{Planes, Selection, Updates};
+use crate::layout_help::{Help, Options as HelpOptions, SearchKey};
+use crate::profile::{LiveOptions, Planes, Selection, Updates};
 use crate::typing::Typing;
 use ffi::*;
 
@@ -66,6 +68,7 @@ struct Settings {
     always: bool,
     enabled: bool,
     shortcuts: crate::shortcuts::Shortcuts,
+    help: HelpOptions,
     bundles: Vec<String>,
     titles: Vec<String>,
     targets: Vec<crate::target_exclusion::TargetExclusion>,
@@ -74,8 +77,10 @@ struct Settings {
 impl Settings {
     fn parse(text: &str) -> Result<Self, Box<dyn std::error::Error>> {
         let (selection, fields) = Selection::settings(text)?;
+        let help = HelpOptions::read(&fields)?;
         let mut settings = Self {
             selection,
+            help,
             always: false,
             enabled: true,
             shortcuts: crate::shortcuts::Shortcuts::default(),
@@ -84,6 +89,9 @@ impl Settings {
             targets: Vec::new(),
         };
         for (key, value, at) in fields {
+            if settings.help.skip_field(key) {
+                continue;
+            }
             if settings
                 .shortcuts
                 .parse(key, value)
@@ -113,9 +121,22 @@ impl Settings {
         settings.shortcuts.validate()?;
         Ok(settings)
     }
+    fn live_options(&self) -> LiveOptions {
+        LiveOptions {
+            ime: if self.always {
+                LiveIme::Always
+            } else {
+                LiveIme::Auto
+            },
+            help_enabled: self.help.enabled,
+            help_position: self.help.position,
+            help_duration: self.help.duration,
+            shortcuts: self.shortcuts.clone(),
+        }
+    }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Sample {
     pid: i32,
     focus: u64,
@@ -211,8 +232,8 @@ fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: b
         };
         let changed = match lookup() {
             Ok(sample) => {
-                let changed =
-                    published_sample.last.as_ref() != Some(&sample) || published_sample.failure.is_some();
+                let changed = published_sample.last.as_ref() != Some(&sample)
+                    || published_sample.failure.is_some();
                 if changed {
                     published_sample.last = Some(sample);
                     published_sample.failure = None;
@@ -291,6 +312,7 @@ struct Runtime {
     start: Instant,
     settings: Settings,
     typing: Typing,
+    help: Help,
     context: Context,
     focus: Option<(i32, u64)>,
     source: Option<String>,
@@ -314,7 +336,12 @@ impl Runtime {
             generation: 0,
             enabled: false,
         };
+        let mut help = Help::default();
+        help.index = planes.help.clone();
+        help.position = settings.help.position;
+        help.result_duration = settings.help.duration;
         Self {
+            help,
             has_layout: planes.active,
             virtual_thumbs: planes.virtual_thumbs.clone(),
             captured_modifiers: 0,
@@ -407,6 +434,9 @@ impl Runtime {
             && focus.is_some()
             && !self.shortcut
             && source_allowed;
+        if self.focus != focus {
+            self.help.cancel();
+        }
         if self.focus != focus || self.source != source || self.context.enabled != enabled {
             let cause = if self.focus != focus {
                 focus_reason
@@ -440,6 +470,8 @@ impl Runtime {
     }
 
     fn replace(&mut self, planes: Planes) {
+        self.help.cancel();
+        self.help.index = planes.help.clone();
         self.typing.adapter(
             self.now(),
             self.context,
@@ -502,7 +534,14 @@ impl Runtime {
         false
     }
 
-    fn management_shortcut(&mut self, code: u16, flags: u64, up: bool, repeat: bool) -> bool {
+    fn management_shortcut(
+        &mut self,
+        code: u16,
+        flags: u64,
+        up: bool,
+        repeat: bool,
+        target: i32,
+    ) -> bool {
         if self.shortcut_held.contains(&code) {
             if up {
                 self.shortcut_held.remove(&code);
@@ -525,12 +564,53 @@ impl Runtime {
                 });
             if let Some(action) = action {
                 self.shortcut_held.insert(code);
-                self.shortcut_actions.push(action);
                 self.invalidate(false, "shortcut");
+                if action == crate::shortcuts::Action::LayoutHelp {
+                    if self.settings.help.enabled
+                        && self.settings.enabled
+                        && self.has_layout
+                        && let Some((pid, _)) = self.focus
+                        && (target == 0 || target == pid)
+                    {
+                        self.help.start(pid as usize, code);
+                    }
+                } else {
+                    self.help.cancel();
+                    self.shortcut_actions.push(action);
+                }
                 return true;
             }
         }
         false
+    }
+
+    fn help_key(&mut self, code: u16, flags: u64, up: bool, target: i32) -> bool {
+        if !self.help.captures_keys() {
+            return false;
+        }
+        if target > 0 && self.focus.is_some_and(|(pid, _)| pid != target) {
+            self.help.cancel();
+        }
+        // Pair releases by native code even for keys outside the layout.
+        let key = Key(code);
+        let input = if up {
+            SearchKey::Ignore
+        } else {
+            match code {
+                0x35 => SearchKey::Cancel,
+                0x33 => SearchKey::Backspace,
+                0x24 | 0x4c => SearchKey::Search,
+                0x4e => SearchKey::Character('-'),
+                0x41 => SearchKey::Character('.'),
+                _ => ('a'..='z')
+                    .chain(['-', ',', '.'])
+                    .find(|letter| keys::from_char(*letter) == Some((code, false)))
+                    .map_or(SearchKey::Other, SearchKey::Character),
+            }
+        };
+        let held = keys::normalized(code).is_some_and(|key| self.pressed.contains(&key));
+        self.help
+            .search_key(key, code, input, up, held, flags & SHORTCUT != 0)
     }
 
     fn keyboard(&mut self, code: u16, flags: u64, up: bool, repeat: bool, target: i32) -> bool {
@@ -613,6 +693,7 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         state.typing.reset_physical_state();
         state.pressed.clear();
         state.shortcut_held.clear();
+        state.help.reset_keys();
         state.captured_modifiers = 0;
         state.deferred.clear();
         state.focus = None;
@@ -634,6 +715,7 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
     if matches!(kind, LEFT_MOUSE_DOWN | RIGHT_MOUSE_DOWN)
         || state.typing.has_sequential_shifts() && POINTER_EDITS & (1u64 << kind) != 0
     {
+        state.help.cancel();
         state.invalidate(false, "pointer_focus_change");
         state.invalid_before = Some(Instant::now());
         return event;
@@ -645,7 +727,8 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         KEY_DOWN | KEY_UP => {
             let repeat = unsafe { CGEventGetIntegerValueField(event, FIELD_REPEAT) } != 0;
             let up = kind == KEY_UP;
-            let captured = state.management_shortcut(code, flags, up, repeat)
+            let captured = state.management_shortcut(code, flags, up, repeat, pid)
+                || state.help_key(code, visible, up, pid)
                 || state.keyboard(code, visible, up, repeat, pid);
             if let Some(key) = keys::normalized(code) {
                 let input = if up {
@@ -839,16 +922,10 @@ fn classify_target(
     }
 }
 
-fn parse_live(text: &str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>> {
+fn parse_live(text: &str) -> Result<(Selection, LiveOptions), Box<dyn std::error::Error>> {
     let config = Settings::parse(text)?;
-    Ok((
-        config.selection,
-        if config.always {
-            LiveIme::Always
-        } else {
-            LiveIme::Auto
-        },
-    ))
+    let options = config.live_options();
+    Ok((config.selection, options))
 }
 
 pub(crate) fn parse_selection(text: &str) -> Result<Selection, Box<dyn std::error::Error>> {
@@ -905,13 +982,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let permissions = unsafe {
         AXIsProcessTrusted() && CGPreflightListenEventAccess() && CGPreflightPostEventAccess()
     };
-    let ime = if config.always {
-        LiveIme::Always
-    } else {
-        LiveIme::Auto
-    };
-    let (initial, planes, needs_settings) =
-        crate::profile::LiveSnapshot::initial(&config.selection, path.as_deref(), ime);
+    let (initial, planes, needs_settings) = crate::profile::LiveSnapshot::initial(
+        &config.selection,
+        path.as_deref(),
+        config.live_options(),
+    );
     let mut state = Box::new(Runtime::new(config, planes));
     let path = path.ok_or("missing settings path")?;
     state.typing.start_statistics(&path);
@@ -977,6 +1052,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("Kikyo2 running. Ctrl+C to stop.");
     let mut source_id = input_source();
     let mut next_probe = Instant::now();
+    let mut help_popup = help_popup::Popup::default();
     while !state.tap_disabled {
         for action in std::mem::take(&mut state.shortcut_actions) {
             use crate::shortcuts::Action;
@@ -984,10 +1060,12 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Action::Next => updates.request_next(),
                 Action::Toggle => {
                     state.settings.enabled = !state.settings.enabled;
+                    state.help.cancel();
                     state.invalidate(false, "conversion_toggled");
                     tray.set_enabled(state.settings.enabled);
                 }
                 Action::Settings => tray.open_settings(),
+                Action::LayoutHelp => {}
             }
         }
         if let Ok(action) = tray.commands.try_recv() {
@@ -995,6 +1073,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 tray::Action::Exit => break,
                 tray::Action::Toggle => {
                     state.settings.enabled = !state.settings.enabled;
+                    state.help.cancel();
                     state.invalidate(false, "conversion_toggled");
                     tray.set_enabled(state.settings.enabled);
                 }
@@ -1003,7 +1082,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         if let Some(Ok(update)) = updates.latest() {
-            state.settings.always = update.ime == LiveIme::Always;
+            state.settings.always = update.options.ime == LiveIme::Always;
+            state.settings.shortcuts = update.options.shortcuts;
+            state.settings.help.enabled = update.options.help_enabled;
+            state.help.position = update.options.help_position;
+            state.help.result_duration = update.options.help_duration;
             state.replace(update.planes);
             tray.set_layout_label(&update.layout_label);
         }
@@ -1014,6 +1097,13 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         let target = current_target(&state.settings, &shared, state.invalid_before);
         state.observe_target(target, source_id.clone(), Instant::now());
+        let pid = state.focus.map_or(0, |(pid, _)| pid);
+        if let Some(content) = state.help.content(pid as usize) {
+            autoreleasepool(|_| match content {
+                Some(text) => help_popup.show(pid, &text, state.help.position),
+                None => help_popup.hide(),
+            });
+        }
         state.step(Input::Clock, false);
         if let Target::Confirmed((pid, _)) = target
             && !state.out.is_empty()
@@ -1085,6 +1175,44 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layout_help_capture_keeps_search_keys_out_of_normal_typing() {
+        let config = "layout-help-enabled=true\nshortcut-layout-help=Control+Shift+KeyH";
+        let settings = Settings::parse(config).unwrap();
+        let planes = crate::profile::Snapshot::File {
+            path: "新下駄配列.kky".into(),
+            bytes: include_bytes!("../../../../layout/新下駄配列.kky").to_vec(),
+        }
+        .compile_for_runtime(true)
+        .unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.focus = Some((42, 1));
+        let h = keys::from_char('h').unwrap().0;
+        assert!(state.management_shortcut(h, CTRL | SHIFT, false, false, 42));
+        assert!(state.management_shortcut(h, 0, true, false, 42));
+        for (query, expected) in [
+            ("do", "ど → S + I"),
+            (",", "、 →"),
+            (".", "。 →"),
+            ("-", "ー → Q"),
+        ] {
+            for letter in query.chars() {
+                let code = keys::from_char(letter).unwrap().0;
+                assert!(state.help_key(code, 0, false, 42));
+                assert!(state.help_key(code, 0, true, 42));
+            }
+            assert!(state.help.content(42).flatten().unwrap().contains(expected));
+            assert!(!state.help_key(h, 0, false, 42));
+            state.help.start(42, h);
+        }
+        assert!(
+            !Settings::parse("layout-help-enabled=false\nshortcut-layout-help=Control+Shift+KeyH")
+                .unwrap()
+                .help
+                .enabled
+        );
+    }
 
     #[test]
     fn japanese_source_identifiers_exclude_ascii_modes() {

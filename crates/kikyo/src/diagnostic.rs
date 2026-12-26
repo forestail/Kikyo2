@@ -295,7 +295,7 @@ mod tests {
 
     fn planes(profile: &str) -> Planes {
         let (selection, _) = Selection::settings(&format!("profile={profile}")).unwrap();
-        let (_, planes, _) = LiveSnapshot::initial(&selection, None, LiveIme::Always);
+        let (_, planes, _) = LiveSnapshot::initial(&selection, None, LiveIme::Always.into());
         assert!(planes.active);
         planes
     }

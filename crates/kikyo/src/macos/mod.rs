@@ -115,7 +115,7 @@ impl Settings {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Sample {
     pid: i32,
     focus: u64,

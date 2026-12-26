@@ -15,6 +15,7 @@ use crate::{Definition, Key, Layout};
 
 pub use maps::{new_ax, new_jis_106, new_us_101};
 pub use profile::{PROFILE_SECTION, ProfileOptions, ThumbMode, ThumbOption, ThumbTap};
+pub use romaji_map::kana_to_romaji;
 
 /// Legacy matrix position, zero based.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -315,6 +316,29 @@ pub struct SequentialShifts {
 pub struct PrefixPlane {
     pub path: Vec<Key>,
     pub cells: BTreeMap<Key, Cell>,
+}
+
+/// Output sequences the legacy compiler emits for individual hiragana, the long vowel mark, and Japanese punctuation.
+pub fn kana_lookup_strokes(map: &KeyboardMap, kana_mode: bool) -> Vec<(char, Vec<KeyStroke>)> {
+    let mode = if kana_mode {
+        token::TokenParseMode::Kana
+    } else {
+        token::TokenParseMode::Romaji
+    };
+    let mut entries: Vec<_> = ('ぁ'..='ゖ')
+        .chain(['ー', '、', '。'])
+        .map(|kana| (kana, kana))
+        // Romaji layouts also emit a hyphen (－) to enter ー through the IME.
+        .chain((!kana_mode).then_some(('－', 'ー')))
+        .filter_map(|(source, kana)| {
+            match token::parse_token_with_mode(&source.to_string(), mode, map) {
+                Token::KeySequence(strokes) if !strokes.is_empty() => Some((kana, strokes)),
+                _ => None,
+            }
+        })
+        .collect();
+    entries.sort_by_key(|(_, strokes)| std::cmp::Reverse(strokes.len()));
+    entries
 }
 
 fn prefix_keys(line: &str, map: &KeyboardMap, at: Location) -> Result<Vec<Key>, ReadError> {

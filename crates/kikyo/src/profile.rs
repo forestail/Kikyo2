@@ -20,6 +20,8 @@ const DEFAULT_TIMING: Timing = Timing::Lead {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Planes {
     pub active: bool,
+    #[serde(skip)]
+    pub help: crate::layout_help::Index,
     #[serde(with = "plane_name")]
     pub name: std::sync::Arc<str>,
     pub base: Layout<Cell>,
@@ -446,7 +448,11 @@ impl Snapshot {
     }
 
     pub(crate) fn compile(&self) -> Result<Planes, String> {
-        self.compile_with(None, None, None, &new_jis_106())
+        self.compile_for_runtime(false)
+    }
+
+    pub(crate) fn compile_for_runtime(&self, build_help: bool) -> Result<Planes, String> {
+        self.compile_with(None, None, None, &new_jis_106(), build_help)
     }
 
     pub(crate) fn keyboard_map(&self) -> Result<KeyboardMap, String> {
@@ -482,7 +488,7 @@ impl Snapshot {
                 "ext2": setting(json!({"key":"none"}), "default", None)
             }
         });
-        if let Err(error) = self.compile_with(None, None, Some(&mut report), &new_jis_106())
+        if let Err(error) = self.compile_with(None, None, Some(&mut report), &new_jis_106(), false)
             && report["definitionError"].is_null()
         {
             report["definitionError"] = json!(error);
@@ -496,6 +502,7 @@ impl Snapshot {
         legacy: Option<(&ProfileOptions, &Path)>,
         mut report: Option<&mut Value>,
         map: &KeyboardMap,
+        build_help: bool,
     ) -> Result<Planes, String> {
         let (path, bytes) = match self {
             Self::File { path, bytes } => (path.as_path(), bytes.as_slice()),
@@ -506,7 +513,7 @@ impl Snapshot {
                     MapSource::File { path, bytes } => KeyboardMap::from_bytes(bytes)
                         .map_err(|error| format!("{}: {error}", path.display()))?,
                 };
-                return source.compile_with(registration, legacy, report, &map);
+                return source.compile_with(registration, legacy, report, &map, build_help);
             }
             Self::Registered {
                 source,
@@ -517,13 +524,27 @@ impl Snapshot {
                 if let Some(report) = report.as_deref_mut() {
                     report["registration"] = json!(id);
                 }
-                return source.compile_with(Some((overrides, settings)), legacy, report, map);
+                return source.compile_with(
+                    Some((overrides, settings)),
+                    legacy,
+                    report,
+                    map,
+                    build_help,
+                );
             }
             Self::LegacyDefaults {
                 source,
                 options,
                 settings,
-            } => return source.compile_with(registration, Some((options, settings)), report, map),
+            } => {
+                return source.compile_with(
+                    registration,
+                    Some((options, settings)),
+                    report,
+                    map,
+                    build_help,
+                );
+            }
         };
         let document = Document::from_named_bytes(path, bytes, map)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -888,6 +909,18 @@ impl Snapshot {
         }
         Ok(Planes {
             active: true,
+            help: if build_help {
+                crate::layout_help::Index::new(
+                    map,
+                    uses_kana,
+                    &base,
+                    &sequential,
+                    &thumbs,
+                    &pinky_shifts,
+                )
+            } else {
+                Default::default()
+            },
             name: document
                 .name
                 .unwrap_or_else(|| {
@@ -1000,21 +1033,42 @@ pub(crate) enum LiveIme {
     Always,
 }
 
-type LiveSelector = fn(&str) -> Result<(Selection, LiveIme), Box<dyn std::error::Error>>;
+#[derive(Clone, PartialEq)]
+pub(crate) struct LiveOptions {
+    pub ime: LiveIme,
+    pub help_enabled: bool,
+    pub help_position: crate::layout_help::Position,
+    pub help_duration: Option<Duration>,
+    pub shortcuts: crate::shortcuts::Shortcuts,
+}
+
+impl From<LiveIme> for LiveOptions {
+    fn from(ime: LiveIme) -> Self {
+        Self {
+            ime,
+            help_enabled: false,
+            help_position: Default::default(),
+            help_duration: None,
+            shortcuts: Default::default(),
+        }
+    }
+}
+
+type LiveSelector = fn(&str) -> Result<(Selection, LiveOptions), Box<dyn std::error::Error>>;
 
 #[derive(PartialEq)]
 pub(crate) struct LiveSnapshot {
     layout: Option<Snapshot>,
     pub layout_label: Arc<str>,
-    ime: LiveIme,
+    options: LiveOptions,
 }
 impl LiveSnapshot {
     pub(crate) fn initial(
         selection: &Selection,
         config: Option<&Path>,
-        ime: LiveIme,
+        options: LiveOptions,
     ) -> (Self, Planes, bool) {
-        let initial = Self::load(selection, config, ime).and_then(|snapshot| {
+        let initial = Self::load(selection, config, options.clone()).and_then(|snapshot| {
             let planes = snapshot.compile()?.planes;
             Ok((snapshot, planes))
         });
@@ -1026,7 +1080,7 @@ impl LiveSnapshot {
                     Self {
                         layout: None,
                         layout_label: "配列未登録".into(),
-                        ime,
+                        options,
                     },
                     Planes::inactive(),
                 )
@@ -1036,32 +1090,36 @@ impl LiveSnapshot {
         (snapshot, planes, needs_settings)
     }
 
-    fn load(selection: &Selection, config: Option<&Path>, ime: LiveIme) -> Result<Self, String> {
+    fn load(
+        selection: &Selection,
+        config: Option<&Path>,
+        options: LiveOptions,
+    ) -> Result<Self, String> {
         Ok(Self {
             layout: selection
                 .has_layout()
                 .then(|| selection.read(config))
                 .transpose()?,
             layout_label: selection.display_name().into(),
-            ime,
+            options,
         })
     }
 
     fn read(config: &Path, text: &str, select: LiveSelector) -> Result<Self, String> {
-        let (selection, ime) =
+        let (selection, options) =
             select(text).map_err(|error| format!("{}: {error}", config.display()))?;
-        Self::load(&selection, Some(config), ime)
+        Self::load(&selection, Some(config), options)
     }
     fn compile(&self) -> Result<LiveUpdate, String> {
         Ok(LiveUpdate {
             planes: self
                 .layout
                 .as_ref()
-                .map(Snapshot::compile)
+                .map(|layout| layout.compile_for_runtime(self.options.help_enabled))
                 .transpose()?
                 .unwrap_or_else(Planes::inactive),
             layout_label: self.layout_label.clone(),
-            ime: self.ime,
+            options: self.options.clone(),
         })
     }
 }
@@ -1070,6 +1128,7 @@ impl Planes {
     fn inactive() -> Self {
         Self {
             active: false,
+            help: Default::default(),
             name: "".into(),
             base: Layout::new(Vec::new()).expect("empty layout"),
             sequential: SequentialShifts::default(),
@@ -1087,7 +1146,7 @@ impl Planes {
 pub(crate) struct LiveUpdate {
     pub planes: Planes,
     pub layout_label: Arc<str>,
-    pub ime: LiveIme,
+    pub options: LiveOptions,
 }
 
 pub(crate) struct Updates {
@@ -1109,8 +1168,7 @@ impl Updates {
             let read_settings = || {
                 let bytes = read_limited(&config, MAX_CONFIG_BYTES)
                     .map_err(|error| format!("{}: {error}", config.display()))?;
-                String::from_utf8(bytes)
-                    .map_err(|error| format!("{}: {error}", config.display()))
+                String::from_utf8(bytes).map_err(|error| format!("{}: {error}", config.display()))
             };
             let read = || {
                 let text = read_settings()?;
@@ -1602,9 +1660,9 @@ mod tests {
             LiveSnapshot {
                 layout: Some(initial),
                 layout_label: "first.kky".into(),
-                ime: LiveIme::Auto,
+                options: LiveIme::Auto.into(),
             },
-            |text| Ok((select(text)?, LiveIme::Auto)),
+            |text| Ok((select(text)?, LiveIme::Auto.into())),
             move || {
                 let _ = tx.send(());
             },

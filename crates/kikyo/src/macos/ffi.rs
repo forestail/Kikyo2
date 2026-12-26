@@ -43,7 +43,7 @@ unsafe extern "C" {
     fn CFStringGetLength(value: Ref) -> isize;
     fn CFStringGetMaximumSizeForEncoding(length: isize, encoding: u32) -> isize;
     fn CFStringGetTypeID() -> usize;
-    fn CFGetTypeID(value: Ref) -> usize;
+    pub(super) fn CFGetTypeID(value: Ref) -> usize;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -78,6 +78,17 @@ unsafe extern "C" {
     pub(super) fn AXUIElementSetMessagingTimeout(element: Ref, seconds: f32) -> i32;
     pub(super) fn AXUIElementGetPid(element: Ref, pid: *mut i32) -> i32;
     pub(super) fn AXUIElementCopyAttributeValue(element: Ref, name: Ref, value: *mut Ref) -> i32;
+    pub(super) fn AXUIElementCopyParameterizedAttributeValue(
+        element: Ref,
+        name: Ref,
+        parameter: Ref,
+        value: *mut Ref,
+    ) -> i32;
+    pub(super) fn AXValueGetTypeID() -> usize;
+    pub(super) fn AXValueGetType(value: Ref) -> u32;
+    pub(super) fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
+    pub(super) fn AXValueGetValue(value: Ref, kind: u32, output: *mut c_void) -> bool;
+
 }
 
 #[link(name = "Carbon", kind = "framework")]

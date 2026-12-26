@@ -114,6 +114,16 @@ impl<A> Layout<A> {
         })
     }
 
+    pub fn definitions(&self) -> impl Iterator<Item = (&Definition<A>, &[Key])> {
+        self.definitions
+            .iter()
+            .enumerate()
+            .map(|(index, definition)| {
+                let order = self.legacy_order.get(index).unwrap_or(&definition.keys);
+                (definition, order.as_slice())
+            })
+    }
+
     pub fn definition(&self, index: usize) -> &Definition<A> {
         &self.definitions[index]
     }

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use kikyo_core::legacy::{KeySpec, KeyStroke, Modifiers};
 use kikyo_core::{Context, Input, Key, Time};
 use objc2::rc::autoreleasepool;
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 
 use crate::layout_help::{Help, Options as HelpOptions, SearchKey};
 use crate::profile::{LiveOptions, Planes, Selection, Updates};
@@ -63,6 +63,7 @@ const SPACE: u16 = 0x31;
 const PROBE_INTERVAL: Duration = Duration::from_millis(15);
 const FOCUS_GRACE: Duration = Duration::from_millis(60);
 const MAX_SAMPLE_AGE: Duration = Duration::from_millis(120);
+const AX_TIMEOUT_SECS: f32 = 0.05;
 
 struct Settings {
     selection: Selection,
@@ -140,6 +141,9 @@ impl Settings {
 #[derive(Clone, PartialEq)]
 struct Sample {
     pid: i32,
+    non_activating: bool,
+    frontmost_pid: Option<i32>,
+    bundle: Option<String>,
     focus: u64,
     title: Option<String>,
     time: Instant,
@@ -176,39 +180,111 @@ enum Target {
     Unavailable(&'static str),
 }
 
-fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: bool) {
+fn ax_pid(element: &Owned) -> Option<i32> {
+    let mut pid = 0;
+    (unsafe { AXUIElementGetPid(element.as_ptr(), &mut pid) } == 0 && pid > 0).then_some(pid)
+}
+
+fn app_info(pid: i32, bundle_needed: bool) -> (bool, Option<String>) {
+    autoreleasepool(|_| {
+        let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
+            return (false, None);
+        };
+        let non_activating = app.activationPolicy() != NSApplicationActivationPolicy::Regular;
+        let bundle = if bundle_needed {
+            app.bundleIdentifier().map(|id| id.to_string())
+        } else {
+            None
+        };
+        (non_activating, bundle)
+    })
+}
+
+fn same_ax_element(left: &Option<Owned>, right: &Option<Owned>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => left.same(right),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn monitor_focus(
+    published: SharedSample,
+    stop: Arc<AtomicBool>,
+    title_needed: bool,
+    bundle_needed: bool,
+) {
     let Some(system) = (unsafe { Owned::new(AXUIElementCreateSystemWide()) }) else {
         return;
     };
-    let (Some(focused), Some(window_name), Some(title_name)) = (
+    let (
+        Some(focused_app),
+        Some(focused),
+        Some(window_name),
+        Some(element_window),
+        Some(title_name),
+    ) = (
+        cf_string(c"AXFocusedApplication"),
         cf_string(c"AXFocusedUIElement"),
         cf_string(c"AXFocusedWindow"),
+        cf_string(c"AXWindow"),
         cf_string(c"AXTitle"),
-    ) else {
+    )
+    else {
         return;
     };
     unsafe {
-        AXUIElementSetMessagingTimeout(system.as_ptr(), 0.018);
+        AXUIElementSetMessagingTimeout(system.as_ptr(), AX_TIMEOUT_SECS);
     }
-    let mut previous: Option<(i32, Owned, Owned)> = None;
+    let mut previous: Option<(i32, Option<Owned>, Option<Owned>)> = None;
     let mut revision = 0;
     let mut published_sample = FocusSample::default();
     while !stop.load(Relaxed) {
         let observed = Instant::now();
         let mut lookup = || {
-            let control = attribute(&system, &focused).ok_or("ax_focused_control_unavailable")?;
-            let mut pid = 0;
-            if unsafe { AXUIElementGetPid(control.as_ptr(), &mut pid) } != 0 || pid <= 0 {
-                return Err("ax_focused_control_pid_unavailable");
+            let (pid, app, control, non_activating, bundle) =
+                if let Some(control) = attribute(&system, &focused) {
+                    let pid = ax_pid(&control).ok_or("ax_focused_control_pid_unavailable")?;
+                    let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }
+                        .ok_or("ax_application_element_unavailable")?;
+                    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS) };
+                    let (non_activating, bundle) = app_info(pid, bundle_needed);
+                    (pid, app, Some(control), non_activating, bundle)
+                } else {
+                    // Non-activating panels such as Spotlight can expose AXFocusedApplication
+                    // even when the system-wide AXFocusedUIElement query fails.
+                    let app = attribute(&system, &focused_app)
+                        .ok_or("ax_focused_control_unavailable")?;
+                    let pid = ax_pid(&app).ok_or("ax_focused_control_pid_unavailable")?;
+                    let (non_activating, bundle) = app_info(pid, bundle_needed);
+                    if !non_activating {
+                        return Err("ax_focused_control_unavailable");
+                    }
+                    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS) };
+                    let control =
+                        attribute(&app, &focused).filter(|control| ax_pid(control) == Some(pid));
+                    (pid, app, control, true, bundle)
+                };
+            let window = attribute(&app, &window_name).or_else(|| {
+                if non_activating {
+                    attribute(control.as_ref()?, &element_window)
+                } else {
+                    None
+                }
+            });
+            if window.is_none() && !non_activating {
+                return Err("ax_focused_window_unavailable");
             }
-            let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }
-                .ok_or("ax_application_element_unavailable")?;
-            unsafe {
-                AXUIElementSetMessagingTimeout(app.as_ptr(), 0.018);
+            if control.is_none() && window.is_none() {
+                return Err("ax_focused_control_unavailable");
             }
-            let window = attribute(&app, &window_name).ok_or("ax_focused_window_unavailable")?;
+            let frontmost_pid = non_activating
+                .then(|| foreground(false).map(|(pid, _)| pid))
+                .flatten();
             let title = if title_needed {
-                title(&window, &title_name)
+                window
+                    .as_ref()
+                    .and_then(|window| title(window, &title_name))
             } else {
                 None
             };
@@ -218,7 +294,9 @@ fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: b
                 || previous
                     .as_ref()
                     .is_none_or(|(last_pid, last_control, last_window)| {
-                        pid != *last_pid || !control.same(last_control) || !window.same(last_window)
+                        *last_pid != pid
+                            || !same_ax_element(last_control, &control)
+                            || !same_ax_element(last_window, &window)
                     })
             {
                 revision += 1;
@@ -226,6 +304,9 @@ fn monitor_focus(published: SharedSample, stop: Arc<AtomicBool>, title_needed: b
             }
             Ok(Sample {
                 pid,
+                non_activating,
+                frontmost_pid,
+                bundle,
                 focus: revision,
                 title,
                 time: observed,
@@ -789,15 +870,14 @@ fn post_output(
     output: Vec<Output>,
     ordered: bool,
     us_keyboard: bool,
+    target_is_current: impl Fn() -> bool,
 ) -> (usize, usize, bool) {
     let mut counts = (0, 0);
     let mut ime_switched = false;
     const UNMAPPED: u16 = u16::MAX;
     let post = |code, flags, text: &[u16], (requested, posted): &mut (usize, usize)| {
         *requested += 2;
-        let count = if code == UNMAPPED
-            || ordered && foreground(false).is_none_or(|(current, _)| current != pid)
-        {
+        let count = if code == UNMAPPED || ordered && !target_is_current() {
             0
         } else {
             post_key(pid, code, flags, text)
@@ -840,7 +920,7 @@ fn post_output(
                         KeySpec::VirtualKey(vk) => keys::from_vk(vk),
                         KeySpec::ImeOn | KeySpec::ImeOff if us_keyboard => {
                             counts.0 += 1;
-                            if foreground(false).is_none_or(|(current, _)| current != pid)
+                            if !target_is_current()
                                 || !select_ime_source(stroke.key == KeySpec::ImeOn)
                             {
                                 break 'output;
@@ -877,10 +957,9 @@ fn current_target(
     let Ok(sample) = shared.read().map(|sample| sample.clone()) else {
         return Target::Unavailable("focus_sample_lock_failed");
     };
-    let needs_bundle = !settings.bundles.is_empty() || !settings.targets.is_empty();
-    let Some(foreground) = foreground(needs_bundle) else {
-        return Target::Unavailable("foreground_app_unavailable");
-    };
+    let needs_bundle = (!settings.bundles.is_empty() || !settings.targets.is_empty())
+        && !sample.last.as_ref().is_some_and(|last| last.non_activating);
+    let foreground = foreground(needs_bundle);
     classify_target(
         settings,
         &sample,
@@ -893,12 +972,25 @@ fn current_target(
 fn classify_target(
     settings: &Settings,
     sample: &FocusSample,
-    (pid, bundle): (i32, Option<String>),
+    foreground: Option<(i32, Option<String>)>,
     invalid_before: Option<Instant>,
     now: Instant,
 ) -> Target {
     let Some(last) = &sample.last else {
         return Target::Unavailable("no_focus_sample");
+    };
+    // Non-activating accessory panels (e.g. Spotlight / Siri) can own keyboard
+    // focus while the previous regular app remains frontmost.
+    let (pid, bundle) = if last.non_activating {
+        let fg_pid = foreground.as_ref().map(|(pid, _)| *pid);
+        if fg_pid != Some(last.pid) && fg_pid != last.frontmost_pid {
+            return Target::Unavailable("foreground_pid_mismatch");
+        }
+        (last.pid, last.bundle.as_deref())
+    } else if let Some((pid, bundle)) = &foreground {
+        (*pid, bundle.as_deref())
+    } else {
+        return Target::Unavailable("foreground_app_unavailable");
     };
     if last.pid != pid {
         return Target::Unavailable("foreground_pid_mismatch");
@@ -1135,10 +1227,11 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
             .targets
             .iter()
             .any(|rule| !rule.title.is_empty());
+    let bundle_needed = !state.settings.bundles.is_empty() || !state.settings.targets.is_empty();
     let monitor = {
         let shared = shared.clone();
         let stop = stop.clone();
-        thread::spawn(move || monitor_focus(shared, stop, title_needed))
+        thread::spawn(move || monitor_focus(shared, stop, title_needed, bundle_needed))
     };
     let loop_ref = unsafe { CFRunLoopGetCurrent() };
     let mode = unsafe { kCFRunLoopDefaultMode };
@@ -1258,6 +1351,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                     std::mem::take(&mut state.out),
                     ordered,
                     state.us_keyboard,
+                    || current_target(&state.settings, &shared, state.invalid_before) == checked,
                 );
                 if ime_switched {
                     source_id = input_source();
@@ -1340,6 +1434,63 @@ mod tests {
         assert!(state.us_keyboard);
         state.replace(load("jis106"));
         assert!(!state.us_keyboard);
+    }
+
+    #[test]
+    fn non_activating_panel_focus_is_accepted_over_the_frontmost_app() {
+        let now = Instant::now();
+        let mut sample = FocusSample {
+            last: Some(Sample {
+                pid: 20,
+                non_activating: true,
+                frontmost_pid: Some(10),
+                bundle: Some("com.apple.campo".into()),
+                focus: 1,
+                title: None,
+                time: now,
+            }),
+            failure: None,
+        };
+        let settings = Settings::parse("exclude-bundle=com.example.Editor").unwrap();
+        let classify = |settings: &Settings, sample: &FocusSample, fg, at| {
+            classify_target(settings, sample, fg, None, at)
+        };
+        assert!(matches!(
+            classify(&settings, &sample, Some((10, Some("com.example.Editor".into()))), now),
+            Target::Confirmed((20, 1))
+        ));
+        assert!(matches!(
+            classify(&settings, &sample, Some((20, None)), now),
+            Target::Confirmed((20, 1))
+        ));
+        assert!(matches!(
+            classify(&settings, &sample, Some((30, None)), now),
+            Target::Unavailable("foreground_pid_mismatch")
+        ));
+        assert!(matches!(
+            classify_target(
+                &settings,
+                &sample,
+                Some((10, None)),
+                Some(now + PROBE_INTERVAL),
+                now,
+            ),
+            Target::Unavailable("focus_sample_predates_invalidation")
+        ));
+        let excluded = Settings::parse("exclude-bundle=com.apple.campo").unwrap();
+        assert!(matches!(
+            classify(&excluded, &sample, Some((10, None)), now),
+            Target::Unavailable("foreground_bundle_excluded")
+        ));
+        assert!(matches!(
+            classify(&settings, &sample, Some((10, None)), now + MAX_SAMPLE_AGE + PROBE_INTERVAL),
+            Target::Unavailable("focus_sample_stale")
+        ));
+        sample.last.as_mut().unwrap().non_activating = false;
+        assert!(matches!(
+            classify(&settings, &sample, Some((10, Some("com.example.Editor".into()))), now),
+            Target::Unavailable("foreground_pid_mismatch")
+        ));
     }
 
     #[test]
@@ -1470,6 +1621,9 @@ mod tests {
                 let focus_sample = |at, focus| FocusSample {
                     last: Some(Sample {
                         pid: 10,
+                        non_activating: false,
+                        frontmost_pid: None,
+                        bundle: None,
                         focus,
                         title: None,
                         time: start + Duration::from_micros(at),
@@ -1478,7 +1632,7 @@ mod tests {
                 };
                 let observe = |state: &mut Runtime, sample: &FocusSample, at| {
                     let now = start + Duration::from_micros(at);
-                    let target = classify_target(&state.settings, sample, (10, None), None, now);
+                    let target = classify_target(&state.settings, sample, Some((10, None)), None, now);
                     state.observe_target(target, None, now);
                     target
                 };
@@ -1570,6 +1724,9 @@ mod tests {
         let mut sample = FocusSample {
             last: Some(Sample {
                 pid: 10,
+                non_activating: false,
+                frontmost_pid: None,
+                bundle: None,
                 focus: 1,
                 title: None,
                 // The report omits AX timestamps. Use an age that reproduces
@@ -1579,7 +1736,7 @@ mod tests {
             failure: None,
         };
         let observe = |state: &mut Runtime, sample: &FocusSample, now| {
-            let target = classify_target(&state.settings, sample, (10, None), None, now);
+            let target = classify_target(&state.settings, sample, Some((10, None)), None, now);
             state.observe_target(target, None, now);
             target
         };

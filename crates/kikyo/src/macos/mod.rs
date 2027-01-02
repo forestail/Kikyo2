@@ -146,6 +146,7 @@ struct Sample {
     bundle: Option<String>,
     focus: u64,
     title: Option<String>,
+    started: Instant,
     time: Instant,
 }
 
@@ -185,19 +186,61 @@ fn ax_pid(element: &Owned) -> Option<i32> {
     (unsafe { AXUIElementGetPid(element.as_ptr(), &mut pid) } == 0 && pid > 0).then_some(pid)
 }
 
-fn app_info(pid: i32, bundle_needed: bool) -> (bool, Option<String>) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AppPolicy {
+    Regular,
+    Accessory,
+    Prohibited,
+}
+
+fn app_policy_and_bundle(pid: i32, bundle_needed: bool) -> (Option<AppPolicy>, Option<String>) {
     autoreleasepool(|_| {
         let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) else {
-            return (false, None);
+            return (None, None);
         };
-        let non_activating = app.activationPolicy() != NSApplicationActivationPolicy::Regular;
+        let policy = match app.activationPolicy() {
+            NSApplicationActivationPolicy::Regular => AppPolicy::Regular,
+            NSApplicationActivationPolicy::Accessory => AppPolicy::Accessory,
+            NSApplicationActivationPolicy::Prohibited => AppPolicy::Prohibited,
+            _ => AppPolicy::Accessory,
+        };
         let bundle = if bundle_needed {
             app.bundleIdentifier().map(|id| id.to_string())
         } else {
             None
         };
-        (non_activating, bundle)
+        (Some(policy), bundle)
     })
+}
+
+fn app_info(pid: i32, bundle_needed: bool) -> (bool, Option<String>) {
+    let (policy, bundle) = app_policy_and_bundle(pid, bundle_needed);
+    let non_activating = matches!(policy, Some(AppPolicy::Accessory | AppPolicy::Prohibited));
+    (non_activating, bundle)
+}
+
+fn hosted_remote_target_allowed(
+    settings: &Settings,
+    focus_policy: Option<AppPolicy>,
+    target_policy: Option<AppPolicy>,
+    target_bundle: Option<&str>,
+) -> bool {
+    // Sandboxed apps host out-of-process remote views (such as Save/Open panels in
+    // com.apple.appkit.xpc.openAndSavePanelService) that run with Prohibited activation
+    // policy while Accessibility reports the focused element under the host Regular app.
+    if focus_policy != Some(AppPolicy::Regular) || target_policy != Some(AppPolicy::Prohibited) {
+        return false;
+    }
+    if settings.bundles.is_empty() && settings.targets.is_empty() {
+        return true;
+    }
+    let Some(bundle) = target_bundle else {
+        return false;
+    };
+    if settings.bundles.contains(&bundle.to_lowercase()) {
+        return false;
+    }
+    !settings.targets.iter().any(|rule| rule.app == bundle)
 }
 
 fn same_ax_element(left: &Option<Owned>, right: &Option<Owned>) -> bool {
@@ -221,12 +264,14 @@ fn monitor_focus(
         Some(focused_app),
         Some(focused),
         Some(window_name),
+        Some(main_window_name),
         Some(element_window),
         Some(title_name),
     ) = (
         cf_string(c"AXFocusedApplication"),
         cf_string(c"AXFocusedUIElement"),
         cf_string(c"AXFocusedWindow"),
+        cf_string(c"AXMainWindow"),
         cf_string(c"AXWindow"),
         cf_string(c"AXTitle"),
     )
@@ -240,41 +285,61 @@ fn monitor_focus(
     let mut revision = 0;
     let mut published_sample = FocusSample::default();
     while !stop.load(Relaxed) {
-        let observed = Instant::now();
+        let started = Instant::now();
         let mut lookup = || {
             let (pid, app, control, non_activating, bundle) =
                 if let Some(control) = attribute(&system, &focused) {
                     let pid = ax_pid(&control).ok_or("ax_focused_control_pid_unavailable")?;
                     let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }
                         .ok_or("ax_application_element_unavailable")?;
-                    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS) };
+                    unsafe {
+                        AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS);
+                        AXUIElementSetMessagingTimeout(control.as_ptr(), AX_TIMEOUT_SECS);
+                    }
                     let (non_activating, bundle) = app_info(pid, bundle_needed);
                     (pid, app, Some(control), non_activating, bundle)
                 } else {
-                    // Non-activating panels such as Spotlight can expose AXFocusedApplication
-                    // even when the system-wide AXFocusedUIElement query fails.
-                    let app = attribute(&system, &focused_app)
-                        .ok_or("ax_focused_control_unavailable")?;
-                    let pid = ax_pid(&app).ok_or("ax_focused_control_pid_unavailable")?;
-                    let (non_activating, bundle) = app_info(pid, bundle_needed);
-                    if !non_activating {
-                        return Err("ax_focused_control_unavailable");
-                    }
-                    unsafe { AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS) };
+                    // System-wide AXFocusedUIElement can transiently time out even for regular apps
+                    // (or fail for non-activating panels such as Spotlight). Fall back to
+                    // AXFocusedApplication and then the frontmost application directly.
+                    let (pid, app, non_activating, bundle) =
+                        if let Some(app) = attribute(&system, &focused_app) {
+                            let pid = ax_pid(&app).ok_or("ax_focused_control_pid_unavailable")?;
+                            unsafe {
+                                AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS);
+                            }
+                            let (non_activating, bundle) = app_info(pid, bundle_needed);
+                            (pid, app, non_activating, bundle)
+                        } else if let Some((pid, bundle)) = foreground(bundle_needed) {
+                            let app = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }
+                                .ok_or("ax_application_element_unavailable")?;
+                            unsafe {
+                                AXUIElementSetMessagingTimeout(app.as_ptr(), AX_TIMEOUT_SECS);
+                            }
+                            let (non_activating, _) = app_info(pid, false);
+                            (pid, app, non_activating, bundle)
+                        } else {
+                            return Err("ax_focused_control_unavailable");
+                        };
                     let control =
                         attribute(&app, &focused).filter(|control| ax_pid(control) == Some(pid));
-                    (pid, app, control, true, bundle)
+                    if let Some(control) = &control {
+                        unsafe {
+                            AXUIElementSetMessagingTimeout(control.as_ptr(), AX_TIMEOUT_SECS);
+                        }
+                    }
+                    (pid, app, control, non_activating, bundle)
                 };
-            let window = attribute(&app, &window_name).or_else(|| {
-                if non_activating {
-                    attribute(control.as_ref()?, &element_window)
-                } else {
-                    None
-                }
-            });
-            if window.is_none() && !non_activating {
-                return Err("ax_focused_window_unavailable");
-            }
+            // Finder inline rename hosts its AXTextField in a borderless child window that
+            // reports no AXFocusedWindow/AXWindow, while AXMainWindow still identifies the
+            // owning Finder window and its title.
+            let (window, used_main_window) = match attribute(&app, &window_name)
+                .or_else(|| attribute(control.as_ref()?, &element_window))
+            {
+                Some(window) => (Some(window), false),
+                None if control.is_some() => (attribute(&app, &main_window_name), true),
+                None => (None, false),
+            };
             if control.is_none() && window.is_none() {
                 return Err("ax_focused_control_unavailable");
             }
@@ -284,13 +349,27 @@ fn monitor_focus(
             let title = if title_needed {
                 window
                     .as_ref()
-                    .and_then(|window| title(window, &title_name))
+                    .and_then(|window| {
+                        unsafe { AXUIElementSetMessagingTimeout(window.as_ptr(), AX_TIMEOUT_SECS) };
+                        title(window, &title_name)
+                    })
+                    .or_else(|| {
+                        // Sheets (such as Save/Open dialogs) can expose AXSheet as
+                        // AXFocusedWindow without an AXTitle; inherit the main window's title.
+                        if used_main_window {
+                            return None;
+                        }
+                        let main = attribute(&app, &main_window_name)?;
+                        unsafe { AXUIElementSetMessagingTimeout(main.as_ptr(), AX_TIMEOUT_SECS) };
+                        title(&main, &title_name)
+                    })
             } else {
                 None
             };
+            let observed = Instant::now();
             if published_sample
                 .failure
-                .is_some_and(|failure| Instant::now() >= failure.deadline())
+                .is_some_and(|failure| observed >= failure.deadline())
                 || previous
                     .as_ref()
                     .is_none_or(|(last_pid, last_control, last_window)| {
@@ -309,6 +388,7 @@ fn monitor_focus(
                 bundle,
                 focus: revision,
                 title,
+                started,
                 time: observed,
             })
         };
@@ -355,19 +435,53 @@ fn foreground(bundle_needed: bool) -> Option<(i32, Option<String>)> {
 }
 
 pub(crate) fn foreground_target() -> Option<crate::target_exclusion::TargetExclusion> {
-    let (pid, app) = foreground(true)?;
-    if pid == std::process::id() as i32 {
-        return None;
-    }
-    let app = app?;
+    let self_pid = std::process::id() as i32;
+    let panel = unsafe { Owned::new(AXUIElementCreateSystemWide()) }.and_then(|system| {
+        unsafe { AXUIElementSetMessagingTimeout(system.as_ptr(), 0.02) };
+        let focused_el =
+            cf_string(c"AXFocusedUIElement").and_then(|name| attribute(&system, &name));
+        let pid = focused_el
+            .as_ref()
+            .and_then(ax_pid)
+            .or_else(|| {
+                cf_string(c"AXFocusedApplication")
+                    .and_then(|name| attribute(&system, &name))
+                    .and_then(|app| ax_pid(&app))
+            })?;
+        if pid == self_pid {
+            return None;
+        }
+        let (non_activating, app) = app_info(pid, true);
+        non_activating.then_some((pid, app?, focused_el))
+    });
+    let (pid, app, non_activating, focused_el) = if let Some((pid, app, focused_el)) = panel {
+        (pid, app, true, focused_el)
+    } else {
+        let (pid, app) = foreground(true)?;
+        if pid == self_pid {
+            return None;
+        }
+        (pid, app?, false, None)
+    };
     let element = unsafe { Owned::new(AXUIElementCreateApplication(pid)) }?;
     unsafe { AXUIElementSetMessagingTimeout(element.as_ptr(), 0.02) };
     let window_name = cf_string(c"AXFocusedWindow")?;
+    let main_window_name = cf_string(c"AXMainWindow")?;
+    let element_window = cf_string(c"AXWindow")?;
     let title_name = cf_string(c"AXTitle")?;
     let title = attribute(&element, &window_name)
         .and_then(|window| title(&window, &title_name))
+        .or_else(|| {
+            focused_el
+                .as_ref()
+                .and_then(|el| attribute(el, &element_window))
+                .and_then(|window| title(&window, &title_name))
+        })
+        .or_else(|| {
+            attribute(&element, &main_window_name).and_then(|window| title(&window, &title_name))
+        })
         .unwrap_or_default();
-    if foreground(false)?.0 != pid {
+    if !non_activating && foreground(false)?.0 != pid {
         return None;
     }
     Some(crate::target_exclusion::TargetExclusion {
@@ -398,6 +512,8 @@ struct Runtime {
     help: Help,
     context: Context,
     focus: Option<(i32, u64)>,
+    delivery_pid: Option<i32>,
+    hosted_target_cache: Option<(i32, i32, bool)>,
     source: Option<String>,
     shortcut: bool,
     shortcut_held: BTreeSet<u16>,
@@ -434,6 +550,8 @@ impl Runtime {
             typing: Typing::new(planes, context),
             context,
             focus: None,
+            delivery_pid: None,
+            hosted_target_cache: None,
             source: None,
             shortcut: false,
             shortcut_held: BTreeSet::new(),
@@ -520,6 +638,8 @@ impl Runtime {
             && source_allowed;
         if self.focus != focus {
             self.help.cancel();
+            self.delivery_pid = None;
+            self.hosted_target_cache = None;
         }
         if self.focus != focus || self.source != source || self.context.enabled != enabled {
             let cause = if self.focus != focus {
@@ -546,6 +666,7 @@ impl Runtime {
         }
         let discarded = self.out.len();
         self.out.clear();
+        self.delivery_pid = None;
         self.typing.cancel_layers();
         self.context.generation = self.context.generation.wrapping_add(1);
         self.context.enabled = enabled;
@@ -583,6 +704,39 @@ impl Runtime {
             })
     }
 
+    fn resolve_event_target(&mut self, target: i32) -> Option<i32> {
+        let (focus_pid, _) = self.focus?;
+        if target == 0 || target == focus_pid {
+            return Some(focus_pid);
+        }
+        if target < 0 {
+            return None;
+        }
+        let allowed = match self.hosted_target_cache {
+            Some((cached_focus, cached_target, allowed))
+                if cached_focus == focus_pid && cached_target == target =>
+            {
+                allowed
+            }
+            _ => {
+                let bundle_needed =
+                    !self.settings.bundles.is_empty() || !self.settings.targets.is_empty();
+                let (focus_policy, _) = app_policy_and_bundle(focus_pid, false);
+                let (target_policy, target_bundle) =
+                    app_policy_and_bundle(target, bundle_needed);
+                let allowed = hosted_remote_target_allowed(
+                    &self.settings,
+                    focus_policy,
+                    target_policy,
+                    target_bundle.as_deref(),
+                );
+                self.hosted_target_cache = Some((focus_pid, target, allowed));
+                allowed
+            }
+        };
+        allowed.then_some(target)
+    }
+
     fn modifier_changed(&mut self, code: u16, flags: u64, target: i32) -> bool {
         if let Some(side) = keys::modifier_side(code) {
             if self.captured_modifiers & side != 0 {
@@ -599,9 +753,7 @@ impl Runtime {
                 return false;
             }
             if flags & side != 0
-                && self
-                    .focus
-                    .is_some_and(|(pid, _)| target == 0 || pid == target)
+                && self.resolve_event_target(target).is_some()
                 && keys::normalized(code).is_some_and(|key| {
                     self.typing.is_ime_key(key)
                         || (self.context.enabled && self.virtual_thumbs.contains(&key))
@@ -657,7 +809,7 @@ impl Runtime {
                         && self.settings.enabled
                         && self.has_layout
                         && let Some((pid, _)) = self.focus
-                        && (target == 0 || target == pid)
+                        && self.resolve_event_target(target).is_some()
                     {
                         self.help.start(pid as usize, code);
                     }
@@ -675,7 +827,7 @@ impl Runtime {
         if !self.help.captures_keys() {
             return false;
         }
-        if target > 0 && self.focus.is_some_and(|(pid, _)| pid != target) {
+        if target > 0 && self.focus.is_some() && self.resolve_event_target(target).is_none() {
             self.help.cancel();
         }
         // Pair releases by native code even for keys outside the layout.
@@ -702,7 +854,8 @@ impl Runtime {
 
     fn keyboard(&mut self, code: u16, flags: u64, up: bool, repeat: bool, target: i32) -> bool {
         self.shortcut = flags & SHORTCUT != 0;
-        let wrong_target = target > 0 && self.focus.is_some_and(|(pid, _)| target != pid);
+        let resolved_target = self.resolve_event_target(target);
+        let wrong_target = target > 0 && self.focus.is_some() && resolved_target.is_none();
         if self.context.enabled && (self.shortcut || wrong_target) {
             self.invalidate(
                 false,
@@ -715,6 +868,21 @@ impl Runtime {
         }
         if wrong_target {
             self.invalid_before = Some(Instant::now());
+        } else if let Some(delivery_pid) = resolved_target {
+            if self.delivery_pid.is_some_and(|prev| prev != delivery_pid) {
+                let discarded = self.out.len();
+                self.out.clear();
+                self.typing.cancel_layers();
+                self.context.generation = self.context.generation.wrapping_add(1);
+                self.typing.adapter(
+                    self.now(),
+                    self.context,
+                    "hosted_event_target_changed",
+                    discarded,
+                    0,
+                );
+            }
+            self.delivery_pid = Some(delivery_pid);
         }
         let Some(key) = keys::normalized(code) else {
             if !up && self.typing.has_sequential_shifts() {
@@ -743,9 +911,7 @@ impl Runtime {
         let ime_keys_enabled = self.has_layout
             && self.settings.enabled
             && !self.shortcut
-            && self
-                .focus
-                .is_some_and(|(pid, _)| target == 0 || pid == target);
+            && resolved_target.is_some();
         if self.step(input, ime_keys_enabled) {
             return true;
         }
@@ -786,6 +952,8 @@ unsafe extern "C" fn event_tap(_proxy: Ref, kind: u32, event: Ref, runtime: Ref)
         state.captured_modifiers = 0;
         state.deferred.clear();
         state.focus = None;
+        state.delivery_pid = None;
+        state.hosted_target_cache = None;
         state.invalid_before = Some(Instant::now());
         state.tap_disabled = kind == TAP_DISABLED;
         if kind == TAP_TIMEOUT {
@@ -998,7 +1166,7 @@ fn classify_target(
     if now.duration_since(last.time) > MAX_SAMPLE_AGE {
         return Target::Unavailable("focus_sample_stale");
     }
-    if invalid_before.is_some_and(|time| last.time < time) {
+    if invalid_before.is_some_and(|time| last.started < time) {
         return Target::Unavailable("focus_sample_predates_invalidation");
     }
     if !settings.bundles.is_empty() || !settings.targets.is_empty() {
@@ -1338,16 +1506,17 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Target::Confirmed((pid, _)) = target
             && !state.out.is_empty()
         {
+            let post_pid = state.delivery_pid.unwrap_or(pid);
             // Re-read source and focus before posting, including changes that
             // occurred between the callback and this part of the run loop.
             source_id = input_source();
             let checked = current_target(&state.settings, &shared, state.invalid_before);
             state.observe_target(checked, source_id.clone(), Instant::now());
-            if checked == target {
+            if checked == target && !state.out.is_empty() {
                 let trace = state.typing.delivery_ticket();
                 let ordered = state.typing.has_sequential_shifts();
                 let (requested, posted, ime_switched) = post_output(
-                    pid,
+                    post_pid,
                     std::mem::take(&mut state.out),
                     ordered,
                     state.us_keyboard,
@@ -1447,6 +1616,7 @@ mod tests {
                 bundle: Some("com.apple.campo".into()),
                 focus: 1,
                 title: None,
+                started: now,
                 time: now,
             }),
             failure: None,
@@ -1491,6 +1661,130 @@ mod tests {
             classify(&settings, &sample, Some((10, Some("com.example.Editor".into()))), now),
             Target::Unavailable("foreground_pid_mismatch")
         ));
+    }
+
+    #[test]
+    fn slow_fallback_sample_uses_completion_for_staleness_and_start_for_invalidation() {
+        let start = Instant::now();
+        let completed = start + Duration::from_millis(80);
+        let sample = FocusSample {
+            last: Some(Sample {
+                pid: 10,
+                non_activating: false,
+                frontmost_pid: None,
+                bundle: None,
+                focus: 1,
+                title: None,
+                started: start,
+                time: completed,
+            }),
+            failure: None,
+        };
+        let settings = Settings::parse("").unwrap();
+        // 150ms after start (> MAX_SAMPLE_AGE), but only 70ms after completion (< MAX_SAMPLE_AGE).
+        let check_at = start + Duration::from_millis(150);
+        assert!(matches!(
+            classify_target(&settings, &sample, Some((10, None)), None, check_at),
+            Target::Confirmed((10, 1))
+        ));
+        // An invalidation that occurred after `started` (even before `completed`) rejects the sample.
+        assert!(matches!(
+            classify_target(
+                &settings,
+                &sample,
+                Some((10, None)),
+                Some(start + Duration::from_millis(10)),
+                check_at,
+            ),
+            Target::Unavailable("focus_sample_predates_invalidation")
+        ));
+    }
+
+    #[test]
+    fn hosted_remote_target_policy_and_exclusions_are_enforced() {
+        let settings = Settings::parse("").unwrap();
+        assert!(hosted_remote_target_allowed(
+            &settings,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Prohibited),
+            Some("com.apple.appkit.xpc.openAndSavePanelService"),
+        ));
+        assert!(!hosted_remote_target_allowed(
+            &settings,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Regular),
+            Some("com.example.Other"),
+        ));
+        assert!(!hosted_remote_target_allowed(
+            &settings,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Accessory),
+            Some("com.apple.campo"),
+        ));
+        assert!(!hosted_remote_target_allowed(
+            &settings,
+            Some(AppPolicy::Accessory),
+            Some(AppPolicy::Prohibited),
+            Some("com.apple.appkit.xpc.openAndSavePanelService"),
+        ));
+
+        let excluded_other = Settings::parse("exclude-bundle=com.example.Editor").unwrap();
+        assert!(hosted_remote_target_allowed(
+            &excluded_other,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Prohibited),
+            Some("com.apple.appkit.xpc.openAndSavePanelService"),
+        ));
+        assert!(!hosted_remote_target_allowed(
+            &excluded_other,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Prohibited),
+            None,
+        ));
+
+        let excluded_panel =
+            Settings::parse("exclude-bundle=com.apple.appkit.xpc.openAndSavePanelService").unwrap();
+        assert!(!hosted_remote_target_allowed(
+            &excluded_panel,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Prohibited),
+            Some("com.apple.appkit.xpc.openAndSavePanelService"),
+        ));
+
+        let excluded_target = Settings::parse(
+            r#"exclude-target={"app":"com.apple.appkit.xpc.openAndSavePanelService","title":"Save"}"#,
+        )
+        .unwrap();
+        assert!(!hosted_remote_target_allowed(
+            &excluded_target,
+            Some(AppPolicy::Regular),
+            Some(AppPolicy::Prohibited),
+            Some("com.apple.appkit.xpc.openAndSavePanelService"),
+        ));
+    }
+
+    #[test]
+    fn hosted_remote_target_routes_delivery_and_resets_on_transition() {
+        let settings = Settings::parse("ime=always\nprofile=shingeta").unwrap();
+        let planes = settings.selection.read(None).unwrap().compile().unwrap();
+        let mut state = Runtime::new(settings, planes);
+        state.observe_target(Target::Confirmed((100, 1)), None, Instant::now());
+        // Simulate a verified Prohibited XPC remote view (e.g. openAndSavePanelService) hosted by pid 100.
+        state.hosted_target_cache = Some((100, 200, true));
+
+        let k = keys::from_char('k').unwrap().0;
+        assert!(state.keyboard(k, 0, false, false, 200));
+        assert!(state.keyboard(k, 0, true, false, 200));
+        assert!(state.context.enabled);
+        assert_eq!(state.delivery_pid, Some(200));
+        assert_eq!(output_chars(&state.out), "i");
+
+        // Switching back to the host pid discards any unposted output queued for the XPC pid.
+        assert!(state.keyboard(k, 0, false, false, 100));
+        assert_eq!(state.delivery_pid, Some(100));
+        assert!(state.out.is_empty());
+        assert!(state.keyboard(k, 0, true, false, 100));
+        assert_eq!(output_chars(&state.out), "i");
     }
 
     #[test]
@@ -1626,6 +1920,7 @@ mod tests {
                         bundle: None,
                         focus,
                         title: None,
+                        started: start + Duration::from_micros(at),
                         time: start + Duration::from_micros(at),
                     }),
                     failure: None,
@@ -1731,6 +2026,7 @@ mod tests {
                 title: None,
                 // The report omits AX timestamps. Use an age that reproduces
                 // the old deadline expiring just before the 13.744 ms recovery.
+                started: start - Duration::from_micros(13_000),
                 time: start - Duration::from_micros(13_000),
             }),
             failure: None,

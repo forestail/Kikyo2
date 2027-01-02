@@ -34,6 +34,32 @@ const JAPANESE: u16 = 0x0411;
 // Allow the IME to establish the first composition before modifying it.
 const INITIAL_KANA_MARK_DELAY: Duration = Duration::from_millis(100);
 const PHYSICAL_SHIFTS: [Key; 2] = [physical_key(0x2a, false), physical_key(0x36, false)];
+
+fn physical_extended(scan: u16, extended: bool) -> bool {
+    // Windows WH_KEYBOARD_LL sets LLKHF_EXTENDED on Right Shift (0x36), while Set 1
+    // and Kikyo2's normalized key definitions treat both Shift keys as non-extended.
+    extended && !matches!(scan, 0x2a | 0x36)
+}
+
+fn resolve_hook_key(
+    vk: u32,
+    scan: u32,
+    flags: u32,
+    hkl: impl FnOnce() -> usize,
+) -> Option<(u16, bool, Key)> {
+    let mut scan = scan as u16;
+    let mut extended = flags & LLKHF_EXTENDED != 0;
+    if scan == 0 {
+        let mapped = unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC_EX, hkl() as HKL) };
+        scan = mapped as u16 & 0xff;
+        extended |= mapped & 0xff00 == 0xe000;
+        if scan == 0 {
+            return None;
+        }
+    }
+    extended = physical_extended(scan, extended);
+    Some((scan, extended, physical_key(scan, extended)))
+}
 const MODIFIERS: [(u16, Key); 6] = [
     (VK_LCONTROL, physical_key(0x1d, false)),
     (VK_RCONTROL, physical_key(0x1d, true)),
@@ -564,25 +590,20 @@ impl Runtime {
 
     fn keyboard(&mut self, event: &KBDLLHOOKSTRUCT, up: bool) -> bool {
         let vk = event.vkCode as u16;
-        let mut scan = event.scanCode as u16;
-        let mut extended = event.flags & LLKHF_EXTENDED != 0;
-        if scan == 0 {
-            let hkl = if self.focus.hkl != 0 {
-                self.focus.hkl
-            } else {
-                Focus::current().hkl
-            };
-            let mapped = unsafe { MapVirtualKeyExW(event.vkCode, MAPVK_VK_TO_VSC_EX, hkl as HKL) };
-            scan = mapped as u16 & 0xff;
-            extended |= mapped & 0xff00 == 0xe000;
-            if scan == 0 {
-                if !up {
-                    self.invalidate_sequential_input();
+        let Some((scan, extended, key)) =
+            resolve_hook_key(event.vkCode, event.scanCode, event.flags, || {
+                if self.focus.hkl != 0 {
+                    self.focus.hkl
+                } else {
+                    Focus::current().hkl
                 }
-                return false;
+            })
+        else {
+            if !up {
+                self.invalidate_sequential_input();
             }
-        }
-        let key = physical_key(scan, extended);
+            return false;
+        };
         let modifier = MODIFIERS.iter().any(|&(_, physical)| physical == key);
         let already_captured = modifier && self.captured_modifiers.contains(&key);
         let candidate = modifier
@@ -627,6 +648,7 @@ impl Runtime {
         shortcut: bool,
         candidate: bool,
     ) -> bool {
+        let extended = physical_extended(scan, extended);
         let key = physical_key(scan, extended);
         let input = if up {
             self.pressed.remove(&key);
@@ -2207,6 +2229,242 @@ mod tests {
         pass(&mut state, VK_LSHIFT, 0x2a, true);
         assert!(state.pressed.is_empty());
         assert!(state.native_shift_letters.is_empty());
+    }
+
+    fn layout_runtime(layout: &str) -> Runtime {
+        let planes = crate::profile::Snapshot::File {
+            path: "pinky.kky".into(),
+            bytes: layout.as_bytes().to_vec(),
+        }
+        .compile()
+        .unwrap();
+        Runtime::new(
+            Settings::parse("ime=always").unwrap(),
+            ForegroundState::default(),
+            planes,
+        )
+    }
+
+    fn output_keys(output: &[Output]) -> Vec<KeySpec> {
+        output
+            .iter()
+            .flat_map(|item| match item {
+                Output::Sequence(strokes) => {
+                    strokes.iter().map(|stroke| stroke.key.clone()).collect()
+                }
+                Output::Tap { .. } => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn extended_shift_flag_selects_pinky_plane_for_romaji_and_kana() {
+        let cases = [
+            (
+                "romaji",
+                "[ローマ字シフト無し]\na,b\n[ローマ字小指シフト]\nc,d\n",
+                vec![KeySpec::Char('d')],
+                vec![KeySpec::Char('b')],
+            ),
+            (
+                "kana",
+                "[かなシフト無し]\nあ,い\n[かな小指シフト]\nう,え\n",
+                vec![KeySpec::Char('5')],
+                vec![KeySpec::Char('e')],
+            ),
+        ];
+        let focus = Focus {
+            foreground: 10,
+            control: 11,
+            hkl: JAPANESE as usize,
+        };
+        let sample = ForegroundSample {
+            focus,
+            mode: Mode::Japanese {
+                roman_flag: Some(false),
+            },
+            allowed: true,
+            method: LiveIme::Always,
+        };
+        for (label, layout, shifted_expected, base_expected) in cases {
+            for (shift_vk, shift_scan, down_ext, up_ext) in [
+                (VK_LSHIFT, 0x2a, false, false),
+                (VK_LSHIFT, 0x2a, true, true),
+                (VK_RSHIFT, 0x36, false, false),
+                (VK_RSHIFT, 0x36, true, true),
+                (VK_RSHIFT, 0x36, true, false),
+                (VK_RSHIFT, 0x36, false, true),
+            ] {
+                let mut runtime = layout_runtime(layout);
+                runtime.apply_context(focus, sample, false);
+                let shift = physical_key(shift_scan, false);
+
+                assert!(
+                    !runtime.route_key(shift_vk, shift_scan, down_ext, false, false, false),
+                    "{label}: shift down vk={shift_vk:#x} scan={shift_scan:#x} ext={down_ext}"
+                );
+                assert!(runtime.pressed.contains(&shift));
+                assert!(!runtime.pressed.contains(&physical_key(shift_scan, true)));
+                assert!(runtime.out.is_empty());
+
+                assert!(runtime.route_key(u16::from(b'2'), 0x03, false, false, false, false));
+                assert_eq!(
+                    output_keys(&runtime.out),
+                    shifted_expected,
+                    "{label}: shifted plane vk={shift_vk:#x} scan={shift_scan:#x} ext={down_ext}"
+                );
+                runtime.out.clear();
+                assert!(runtime.route_key(u16::from(b'2'), 0x03, false, true, false, false));
+
+                assert!(
+                    !runtime.route_key(shift_vk, shift_scan, up_ext, true, false, false),
+                    "{label}: shift up vk={shift_vk:#x} scan={shift_scan:#x} ext={up_ext}"
+                );
+                assert!(!runtime.pressed.contains(&shift));
+                assert!(runtime.out.is_empty());
+
+                assert!(runtime.route_key(u16::from(b'2'), 0x03, false, false, false, false));
+                assert_eq!(
+                    output_keys(&runtime.out),
+                    base_expected,
+                    "{label}: base plane after up vk={shift_vk:#x} scan={shift_scan:#x}"
+                );
+                runtime.out.clear();
+                assert!(runtime.route_key(u16::from(b'2'), 0x03, false, true, false, false));
+            }
+        }
+    }
+
+    #[test]
+    fn extended_right_shift_works_for_passthrough_restore_and_function_keys() {
+        let focus = Focus {
+            foreground: 10,
+            control: 11,
+            hkl: 0xe001_0411,
+        };
+        let mut sample = ForegroundSample {
+            focus,
+            mode: mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN),
+            allowed: true,
+            method: LiveIme::Auto,
+        };
+
+        // Shingeta kana & romaji: Right Shift with LLKHF_EXTENDED passes shifted letters through
+        // and restores pinky shift state across IME off -> on transitions.
+        for profile in ["shingeta", "shingeta-kana"] {
+            let mut state = test_runtime(
+                Settings::parse(&format!(
+                    "active-layout=test\n[layout.test]\nprofile={profile}\noverride.timing.mode=fixed\noverride.timing.max_skew_ms=45\noverride.timing.min_overlap_ms=12\n"
+                ))
+                .unwrap(),
+            );
+            state.apply_context(focus, sample, false);
+            assert!(!state.route_key(VK_RSHIFT, 0x36, true, false, false, false));
+            assert!(!state.route_key(b'A'.into(), 0x1e, false, false, false, false));
+            assert!(!state.route_key(b'A'.into(), 0x1e, false, true, false, false));
+            assert!(
+                state.out.is_empty(),
+                "{profile}: shifted A should pass through"
+            );
+
+            // IME becomes off while Right Shift is held, then active again.
+            sample.mode = Mode::Off;
+            state.apply_context(focus, sample, false);
+            sample.mode = mode_from_conversion(IME_CMODE_NATIVE | IME_CMODE_ROMAN);
+            state.apply_context(focus, sample, false);
+            assert!(!state.route_key(b'A'.into(), 0x1e, false, false, false, false));
+            assert!(!state.route_key(b'A'.into(), 0x1e, false, true, false, false));
+            assert!(
+                state.out.is_empty(),
+                "{profile}: restored Right Shift A should pass through"
+            );
+            assert!(!state.route_key(VK_RSHIFT, 0x36, true, true, false, false));
+            assert!(state.pressed.is_empty());
+        }
+
+        // Function-key assignment using Right Shift (e.g. IME On) also matches extended=true.
+        let mut ime_runtime = layout_runtime("[機能キー]\n右Shift,日\n[かなシフト無し]\nあ\n");
+        ime_runtime.apply_context(focus, sample, false);
+        assert!(ime_runtime.route_key(VK_RSHIFT, 0x36, true, false, false, false));
+        assert_eq!(output_keys(&ime_runtime.out), vec![KeySpec::ImeOn]);
+        ime_runtime.out.clear();
+        assert!(ime_runtime.route_key(VK_RSHIFT, 0x36, true, true, false, false));
+        assert!(ime_runtime.pressed.is_empty());
+    }
+
+    #[test]
+    fn other_extended_keys_keep_distinct_extended_identities() {
+        let focus = Focus {
+            foreground: 10,
+            control: 11,
+            hkl: JAPANESE as usize,
+        };
+        let sample = ForegroundSample {
+            focus,
+            mode: Mode::Japanese {
+                roman_flag: Some(true),
+            },
+            allowed: true,
+            method: LiveIme::Always,
+        };
+        for (vk, scan) in [
+            (VK_RCONTROL, 0x1d),
+            (VK_RMENU, 0x38),
+            (VK_RETURN, 0x1c),
+            (VK_LEFT, 0x4b),
+            (VK_RIGHT, 0x4d),
+            (VK_UP, 0x48),
+            (VK_DOWN, 0x50),
+            (VK_HOME, 0x47),
+        ] {
+            let mut runtime =
+                layout_runtime("[ローマ字シフト無し]\na,b\n[ローマ字小指シフト]\nc,d\n");
+            runtime.apply_context(focus, sample, false);
+            let extended = physical_key(scan, true);
+            let plain = physical_key(scan, false);
+
+            assert!(
+                !runtime.route_key(vk, scan, true, false, true, false),
+                "down vk={vk:#x}"
+            );
+            assert!(runtime.pressed.contains(&extended), "vk={vk:#x}");
+            assert!(!runtime.pressed.contains(&plain), "vk={vk:#x}");
+            assert!(
+                !runtime.route_key(vk, scan, true, true, true, false),
+                "up vk={vk:#x}"
+            );
+            assert!(!runtime.pressed.contains(&extended), "vk={vk:#x}");
+        }
+        for scan in [0x2a, 0x36] {
+            assert!(!physical_extended(scan, true), "shift scan={scan:#x}");
+            assert!(!physical_extended(scan, false), "shift scan={scan:#x}");
+        }
+        for scan in [0x1c, 0x1d, 0x38, 0x47, 0x48, 0x4b, 0x4d, 0x50] {
+            assert!(physical_extended(scan, true), "extended scan={scan:#x}");
+            assert!(!physical_extended(scan, false), "plain scan={scan:#x}");
+        }
+
+        let hkl = unsafe { GetKeyboardLayout(0) } as usize;
+        assert_eq!(
+            resolve_hook_key(u32::from(VK_RSHIFT), 0x36, LLKHF_EXTENDED, || hkl),
+            Some((0x36, false, physical_key(0x36, false)))
+        );
+        assert_eq!(
+            resolve_hook_key(u32::from(VK_RSHIFT), 0, LLKHF_EXTENDED, || hkl),
+            Some((0x36, false, physical_key(0x36, false)))
+        );
+        assert_eq!(
+            resolve_hook_key(u32::from(VK_LSHIFT), 0x2a, LLKHF_EXTENDED, || hkl),
+            Some((0x2a, false, physical_key(0x2a, false)))
+        );
+        assert_eq!(
+            resolve_hook_key(u32::from(VK_RCONTROL), 0x1d, LLKHF_EXTENDED, || hkl),
+            Some((0x1d, true, physical_key(0x1d, true)))
+        );
+        assert_eq!(
+            resolve_hook_key(u32::from(VK_RCONTROL), 0, 0, || hkl),
+            Some((0x1d, true, physical_key(0x1d, true)))
+        );
     }
 
     #[test]

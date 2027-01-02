@@ -12,6 +12,7 @@ use crate::profile::{LiveIme, LiveOptions, Planes, Selection, Updates};
 use crate::shortcuts::{Action, Shortcut, Shortcuts};
 use crate::typing::Typing;
 use crate::windows_exclusions::{Exclusions, Rule};
+use crate::windows_ime_indicator::{IndicatorImeState, TrayImeIndicator};
 use crate::windows_tray::Tray;
 use kikyo_core::legacy::{KeySpec, KeyStroke, Modifiers, physical_key};
 use kikyo_core::{Context, Input, Key};
@@ -184,26 +185,58 @@ fn ime_message(window: HWND, command: usize, argument: isize) -> Option<usize> {
     (sent != 0).then_some(result)
 }
 
-fn finalize_ime_fallback(fallback: Option<Mode>, unanswered: bool) -> Option<Mode> {
-    match fallback {
-        Some(Mode::Off) if unanswered => None,
-        other => other,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ImmProbe {
+    Japanese { roman_flag: Option<bool> },
+    ExplicitOff,
+    IndeterminateOff,
+    Unanswered,
+}
+
+fn finalize_imm_probe(
+    fallback_japanese: bool,
+    saw_indeterminate_off: bool,
+    unanswered: bool,
+) -> ImmProbe {
+    if fallback_japanese {
+        ImmProbe::Japanese { roman_flag: None }
+    } else if unanswered {
+        ImmProbe::Unanswered
+    } else if saw_indeterminate_off {
+        ImmProbe::IndeterminateOff
+    } else {
+        ImmProbe::ExplicitOff
     }
 }
 
-fn probe_ime(focus: Focus, method: LiveIme) -> Option<Mode> {
-    if focus.hkl as u16 != JAPANESE {
-        return Some(Mode::Off);
+fn resolve_imm_with_indicator(
+    imm: ImmProbe,
+    probe_indicator: impl FnOnce() -> Option<IndicatorImeState>,
+) -> Option<Mode> {
+    match imm {
+        ImmProbe::Japanese { roman_flag } => Some(Mode::Japanese { roman_flag }),
+        ImmProbe::ExplicitOff => Some(Mode::Off),
+        ImmProbe::Unanswered => None,
+        ImmProbe::IndeterminateOff => match probe_indicator() {
+            Some(IndicatorImeState::Japanese) => Some(Mode::Japanese { roman_flag: None }),
+            Some(IndicatorImeState::Off) | None => Some(Mode::Off),
+        },
     }
-    let mut fallback = None;
+}
+
+fn probe_ime_imm(focus: Focus, method: LiveIme) -> ImmProbe {
+    if focus.hkl as u16 != JAPANESE {
+        return ImmProbe::ExplicitOff;
+    }
+    let mut fallback_japanese = false;
+    let mut saw_indeterminate_off = false;
     let mut unanswered = false;
-    let open_without_conversion = Some(Mode::Japanese { roman_flag: None });
     let mut last_window = ptr::null_mut();
     let targets = match method {
         LiveIme::Auto => [focus.control, focus.foreground],
         LiveIme::Focused => [focus.control, 0],
         LiveIme::Imm => [focus.foreground, 0],
-        LiveIme::Always => return Some(Mode::Off),
+        LiveIme::Always => return ImmProbe::ExplicitOff,
     };
     for handle in targets {
         let hwnd = handle as HWND;
@@ -219,34 +252,63 @@ fn probe_ime(focus: Focus, method: LiveIme) -> Option<Mode> {
                     open && ImmGetConversionStatus(context, &mut conversion, ptr::null_mut()) != 0;
                 ImmReleaseContext(hwnd, context);
                 if known {
-                    return Some(mode_from_conversion(conversion));
+                    return match mode_from_conversion(conversion) {
+                        Mode::Japanese { roman_flag } => ImmProbe::Japanese { roman_flag },
+                        Mode::Off => ImmProbe::ExplicitOff,
+                    };
                 }
                 if open {
-                    fallback = open_without_conversion;
-                } else {
-                    fallback.get_or_insert(Mode::Off);
+                    fallback_japanese = true;
                 }
             }
         }
         let window = unsafe { ImmGetDefaultIMEWnd(hwnd) };
+        if window.is_null() {
+            saw_indeterminate_off = true;
+            continue;
+        }
         if window == last_window {
             continue;
         }
         last_window = window;
         if let Some(open) = ime_message(window, IMC_GETOPENSTATUS, 0) {
             if open == 0 {
-                fallback.get_or_insert(Mode::Off);
+                // Pure-TSF controls without an attached HIMC (such as MS-Office
+                // NetUIHWND comment editors) answer 0 for both open status and
+                // conversion mode even when Japanese input is active.
+                match ime_message(window, IMC_GETCONVERSIONMODE, 0) {
+                    Some(0) => saw_indeterminate_off = true,
+                    Some(_) => {}
+                    None => unanswered = true,
+                }
             } else {
                 if let Some(conversion) = ime_message(window, IMC_GETCONVERSIONMODE, 0) {
-                    return Some(mode_from_conversion(conversion as u32));
+                    return match mode_from_conversion(conversion as u32) {
+                        Mode::Japanese { roman_flag } => ImmProbe::Japanese { roman_flag },
+                        Mode::Off => ImmProbe::ExplicitOff,
+                    };
                 }
-                fallback = open_without_conversion;
+                fallback_japanese = true;
             }
         } else {
             unanswered = true;
         }
     }
-    finalize_ime_fallback(fallback, unanswered)
+    finalize_imm_probe(fallback_japanese, saw_indeterminate_off, unanswered)
+}
+
+fn probe_ime(
+    focus: Focus,
+    method: LiveIme,
+    indicator: &mut Option<TrayImeIndicator>,
+) -> Option<Mode> {
+    if focus.hkl as u16 != JAPANESE || method == LiveIme::Always {
+        return Some(Mode::Off);
+    }
+    let imm = probe_ime_imm(focus, method);
+    resolve_imm_with_indicator(imm, || {
+        indicator.get_or_insert_with(TrayImeIndicator::new).probe()
+    })
 }
 
 fn resolve_ime_probe(
@@ -1304,6 +1366,7 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                 let mut last_published = ForegroundSample::default();
                 let mut idle_polls: u32 = 0;
                 let mut retries: u8 = 0;
+                let mut tray_indicator: Option<TrayImeIndicator> = None;
                 let wait_ms = |ms: u32| -> bool {
                     if let Some(wake) = &wake {
                         wake.wait(ms)
@@ -1329,7 +1392,7 @@ fn run_config(config: Settings, path: Option<PathBuf>) -> Result<(), Box<dyn std
                     let focus = Focus::current();
                     let allowed = exclusions.allows(focus.foreground as HWND);
                     let probed = if allowed {
-                        probe_ime(focus, method)
+                        probe_ime(focus, method, &mut tray_indicator)
                     } else {
                         Some(Mode::Off)
                     };
@@ -1857,13 +1920,30 @@ mod tests {
             if matches!(&strokes[..], [stroke] if stroke.key == KeySpec::Char('i'))));
 
         // Auto mode with one target reporting Off and another timing out stays retryable.
-        assert_eq!(finalize_ime_fallback(Some(Mode::Off), true), None);
+        assert_eq!(finalize_imm_probe(false, false, true), ImmProbe::Unanswered);
+        assert_eq!(finalize_imm_probe(false, true, true), ImmProbe::Unanswered);
         assert_eq!(
-            finalize_ime_fallback(Some(Mode::Off), false),
+            finalize_imm_probe(false, false, false),
+            ImmProbe::ExplicitOff
+        );
+        assert_eq!(
+            finalize_imm_probe(false, true, false),
+            ImmProbe::IndeterminateOff
+        );
+        assert_eq!(
+            finalize_imm_probe(true, true, true),
+            ImmProbe::Japanese { roman_flag: None }
+        );
+        assert_eq!(
+            resolve_imm_with_indicator(ImmProbe::Unanswered, || unreachable!()),
+            None
+        );
+        assert_eq!(
+            resolve_imm_with_indicator(ImmProbe::ExplicitOff, || unreachable!()),
             Some(Mode::Off)
         );
         assert_eq!(
-            finalize_ime_fallback(Some(Mode::Japanese { roman_flag: None }), true),
+            resolve_imm_with_indicator(ImmProbe::Japanese { roman_flag: None }, || unreachable!()),
             Some(Mode::Japanese { roman_flag: None })
         );
 
@@ -1898,6 +1978,72 @@ mod tests {
             },
             false,
         );
+        assert!(!state.route_key(b'K'.into(), 0x25, false, false, false, false));
+        assert!(!state.route_key(b'K'.into(), 0x25, false, true, false, false));
+    }
+
+    #[test]
+    fn pure_tsf_indeterminate_off_uses_tray_indicator_fallback() {
+        // Simulates MS-Office NetUIHWND comment editor: IMM reports open=0 and conv=0
+        // (ImmProbe::IndeterminateOff), while the taskbar indicator reflects the real TSF mode.
+        assert_eq!(
+            resolve_imm_with_indicator(ImmProbe::IndeterminateOff, || {
+                Some(IndicatorImeState::Japanese)
+            }),
+            Some(Mode::Japanese { roman_flag: None })
+        );
+        assert_eq!(
+            resolve_imm_with_indicator(ImmProbe::IndeterminateOff, || {
+                Some(IndicatorImeState::Off)
+            }),
+            Some(Mode::Off)
+        );
+        assert_eq!(
+            resolve_imm_with_indicator(ImmProbe::IndeterminateOff, || None),
+            Some(Mode::Off)
+        );
+
+        let focus = Focus {
+            foreground: 100,
+            control: 101,
+            hkl: JAPANESE.into(),
+        };
+        let mut state = shingeta_fixed_runtime();
+        let active_mode = resolve_imm_with_indicator(ImmProbe::IndeterminateOff, || {
+            Some(IndicatorImeState::Japanese)
+        })
+        .unwrap();
+        state.apply_context(
+            focus,
+            ForegroundSample {
+                focus,
+                mode: active_mode,
+                allowed: true,
+                method: LiveIme::Auto,
+            },
+            false,
+        );
+        assert!(state.context.enabled);
+        assert!(state.route_key(b'K'.into(), 0x25, false, false, false, false));
+        assert!(state.route_key(b'K'.into(), 0x25, false, true, false, false));
+        assert!(matches!(&state.out[..], [Output::Sequence(strokes)]
+            if matches!(&strokes[..], [stroke] if stroke.key == KeySpec::Char('i'))));
+        state.out.clear();
+
+        let off_mode =
+            resolve_imm_with_indicator(ImmProbe::IndeterminateOff, || Some(IndicatorImeState::Off))
+                .unwrap();
+        state.apply_context(
+            focus,
+            ForegroundSample {
+                focus,
+                mode: off_mode,
+                allowed: true,
+                method: LiveIme::Auto,
+            },
+            false,
+        );
+        assert!(!state.context.enabled);
         assert!(!state.route_key(b'K'.into(), 0x25, false, false, false, false));
         assert!(!state.route_key(b'K'.into(), 0x25, false, true, false, false));
     }
@@ -3237,6 +3383,90 @@ mod tests {
             result
         });
         let result = run_config(Settings::parse(original).unwrap(), Some(file.0.clone()));
+        TEST_WINDOW.store(0, Relaxed);
+        result.unwrap();
+        input.join().unwrap().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a foreground Excel threaded comment box created for the test"]
+    fn native_shingeta_in_excel_comment() {
+        let focus = Focus::current();
+        assert_ne!(focus.foreground, 0, "no foreground window");
+        let mut class = [0u16; 256];
+        let len = unsafe {
+            GetClassNameW(
+                focus.control as HWND,
+                class.as_mut_ptr(),
+                class.len() as i32,
+            )
+        };
+        let control_class = String::from_utf16_lossy(&class[..len as usize]);
+        assert_eq!(control_class, "NetUIHWND", "expected Excel NetUIHWND focus");
+        assert_eq!(
+            probe_ime_imm(focus, LiveIme::Auto),
+            ImmProbe::IndeterminateOff,
+            "expected IMM indeterminate off on NetUIHWND"
+        );
+
+        TEST_WINDOW.store(focus.foreground, Relaxed);
+        let id = unsafe { windows_sys::Win32::System::Threading::GetCurrentThreadId() };
+        let input = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            let send = |keys: &[(u16, bool)]| -> Result<(), &'static str> {
+                if Focus::current().foreground != focus.foreground {
+                    return Err("Excel comment lost focus");
+                }
+                let events: Vec<_> = keys
+                    .iter()
+                    .map(|&(scan, up)| {
+                        let mut event = raw_input(0, scan, false, up);
+                        event.Anonymous.ki.dwExtraInfo = TEST_INPUT;
+                        event
+                    })
+                    .collect();
+                let sent = unsafe {
+                    SendInput(
+                        events.len() as u32,
+                        events.as_ptr(),
+                        mem::size_of::<INPUT>() as i32,
+                    )
+                };
+                if sent == events.len() as u32 {
+                    Ok(())
+                } else {
+                    Err("SendInput failed")
+                }
+            };
+            let drive = || -> Result<(), &'static str> {
+                // 1. IME OFF: physical K passes through as 'k'.
+                send(&[(0x25, false), (0x25, true)])?;
+                thread::sleep(Duration::from_millis(120));
+                // 2. Toggle IME ON with Hankaku/Zenkaku (0x29).
+                send(&[(0x29, false), (0x29, true)])?;
+                thread::sleep(Duration::from_millis(300));
+                // 3. IME ON: Shingeta K -> 'i' (い), A+O -> 'rilyo' (りょ), Enter to commit.
+                send(&[(0x25, false), (0x25, true)])?;
+                thread::sleep(Duration::from_millis(120));
+                send(&[(0x1e, false), (0x18, false)])?;
+                thread::sleep(Duration::from_millis(35));
+                send(&[(0x1e, true), (0x18, true)])?;
+                thread::sleep(Duration::from_millis(120));
+                send(&[(0x1c, false), (0x1c, true)])?;
+                thread::sleep(Duration::from_millis(120));
+                // 4. Toggle IME OFF again.
+                send(&[(0x29, false), (0x29, true)])?;
+                thread::sleep(Duration::from_millis(300));
+                // 5. IME OFF: physical K passes through as 'k'.
+                send(&[(0x25, false), (0x25, true)])?;
+                thread::sleep(Duration::from_millis(120));
+                Ok(())
+            };
+            let result = drive();
+            unsafe { PostThreadMessageW(id, WM_STOP, 0, 0) };
+            result
+        });
+        let result = run_config(Settings::parse("profile=shingeta\nime=imm").unwrap(), None);
         TEST_WINDOW.store(0, Relaxed);
         result.unwrap();
         input.join().unwrap().unwrap();

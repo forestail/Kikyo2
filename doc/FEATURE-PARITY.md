@@ -199,3 +199,11 @@ Windows Release の WebView2 と一時設定で、文字キー設定の上書き
 Windows の `WH_KEYBOARD_LL` で右 Shift（`0x36`）などに `LLKHF_EXTENDED` が付く場合でも、スキャンコード `0x2a`・`0x36` を非拡張の物理 Shift として正規化し、`[かな小指シフト]`・`[ローマ字小指シフト]`・物理透過・IME 復帰時の保持復元・`[機能キー]` の右 Shift 割当へ一貫して渡すようにした。`RCtrl`・`RAlt`・矢印・ナビゲーションキー・テンキー Enter 等の拡張キー識別は維持する。
 
 Windows の自動テストで、修正前に `LLKHF_EXTENDED` 付き右 Shift で `[かな小指シフト]`・`[ローマ字小指シフト]`・透過・復帰・`[機能キー]` が失敗することを再現し、修正後に通過すること、および `scanCode=0` からの `MapVirtualKeyExW` フォールバックと他拡張キーの非干渉、`cargo clippy --workspace --all-targets -- -D warnings`、`kikyo-core` 全テスト、Windows Release ビルドを確認した。物理キーボードと実 IME での右小指シフト実打鍵確認は未実施。
+
+### Windows 純粋 TSF 入力欄（MS-Office コメント欄等）の IME 判定フォールバック
+
+Microsoft Excel の校閲スレッドコメント欄（`Net UI Tool Window` 配下の `NetUIHWND`）のように IMM32 コンテキストを持たず純粋 TSF で動作する入力欄では、日本語 IME が有効でも `ImmGetDefaultIMEWnd` への `IMC_GETOPENSTATUS` と `IMC_GETCONVERSIONMODE` が両方 `0` を返し、置換が無効化される問題があった。
+
+監視スレッドで IMM が `open=0` かつ `conversion=0`（または既定 IME ウィンドウなし）を返した未確定オフ状態に限り、遅延初期化した UI Automation（`IUIAutomation`）でタスクバーの入力インジケーター（Windows 11 の `SystemTrayIcon` 内 Segoe Fluent Icons グリフ `U+E986` / `U+E987` / `U+E988` / `U+E97E` / `U+E97F`、および Windows 10 の `TrayInputIndicatorWClass` / `IMEModeButton`）をキャッシュ参照して日本語入力状態を補完するようにした。通常の IMM 対応アプリで日本語入力中または明示的なオフ（`open=0` かつ非ゼロ変換モード）の場合は UIA を呼び出さず、入力フックもブロックしない。
+
+単体テスト（グリフ・ラベル分類、未確定オフ時のフォールバックと明示オフ時の非呼出、新下駄での置換有効・透過切替）、Windows 11 実タスクバーでの `TrayImeIndicator` ライブ読取テスト、および実機 Microsoft Excel（Office 16）の「校閲 → 新しいコメント」欄（`NetUIHWND`）で `ime=imm`（自動判定）＋新下駄配列の Release テストバイナリを通し、IME オフ→オン（`K` と `A+O`）→オフの連続入力で実際に `kいりょk` が入力されることを確認した。あわせて `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`kikyo-core` 全テスト、Windows Release ビルドを確認した。Windows 10 実機、タスクバー入力インジケーター非表示設定、および Microsoft IME 以外のサードパーティ IME（Mozc / Google 日本語入力 / ATOK 等）での実機確認は未実施。

@@ -34,6 +34,8 @@ mod windows;
 #[cfg(windows)]
 mod windows_exclusions;
 #[cfg(windows)]
+mod windows_ime_indicator;
+#[cfg(windows)]
 mod windows_startup;
 #[cfg(windows)]
 mod windows_tray;
